@@ -260,61 +260,171 @@ def timeline_animation(df: pd.DataFrame) -> go.Figure:
 
 
 # ---------------------------------------------------------------------------
-# 3) 3D GÜNEŞ SİSTEMİ
+# 3) 3D: YAKIN GEÇİŞ ZAMAN MAKİNESİ + DÜNYA MERKEZLİ GEÇİŞ YOLU
 # ---------------------------------------------------------------------------
-def solar_system_3d(asteroids: list[dict], show_jupiter: bool = False) -> go.Figure:
-    """
-    asteroids: [{"isim": str, "el": hesaplamalar.asteroid_elements(...), "tehlikeli": bool}, ...]
-    Gezegenler ve asteroitlerin yörüngeleri ile BUGÜNKÜ konumları çizilir.
-    """
+EARTH_COLOR = "#3fa7ff"
+
+
+def _asteroid_color(hazardous: bool) -> str:
+    # Mavi Dünya'ya ayrıldığı için tehlikesiz asteroit turuncu çizilir
+    return "#e74c3c" if hazardous else "#f39c12"
+
+
+def _days_label(d: float) -> str:
+    d = round(d)
+    return "en yakın an" if d == 0 else (f"{-d} gün önce" if d < 0 else f"{d} gün sonra")
+
+
+def flyby_3d(track: dict, el: dict, name: str, hazardous: bool, frame_every_days: float = 2) -> go.Figure:
+    """Güneş merkezli 3D: Dünya ve asteroit yörüngelerinde ilerler, aralarındaki mesafe canlı gösterilir."""
+    jd, earth, ast, dist = track["jd"], track["earth"], track["ast"], track["dist_ld"]
+    jd_ca = track["ca"]["jd"]
+    color = _asteroid_color(hazardous)
+    step = max(1, int(round(frame_every_days / (jd[1] - jd[0]))))
+    idx = list(range(0, len(jd), step))
+    k_ca = int(np.argmin(np.abs(jd - jd_ca)))
+    if k_ca not in idx:
+        idx = sorted(idx + [k_ca])
+
     fig = go.Figure()
-    # Güneş
-    fig.add_trace(go.Scatter3d(x=[0], y=[0], z=[0], mode="markers", name="Güneş",
-                               marker=dict(size=14, color="#ffd60a", line=dict(width=0))))
+    fig.add_trace(go.Scatter3d(x=[0], y=[0], z=[0], mode="markers", name="Güneş", hoverinfo="name",
+                               marker=dict(size=12, color="#ffd60a")))
+    # Gezegen yörüngeleri (Dünya belirgin, diğerleri soluk)
+    for pname in ("Merkür", "Venüs", "Mars"):
+        p = hs.planet_elements(pname)
+        x, y, z = hs.orbit_path(p["a"], p["e"], p["i"], p["node"], p["argp"])
+        fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", name=pname, hoverinfo="name",
+                                   line=dict(color=hs.PLANETS[pname]["renk"], width=1), opacity=0.35))
+    p = hs.planet_elements("Dünya")
+    x, y, z = hs.orbit_path(p["a"], p["e"], p["i"], p["node"], p["argp"])
+    fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", name="Dünya yörüngesi", hoverinfo="name",
+                               line=dict(color=EARTH_COLOR, width=3)))
+    x, y, z = hs.orbit_path(el["a"], el["e"], el["i"], el["node"], el["argp"], 500)
+    fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", name=f"{name} yörüngesi", hoverinfo="name",
+                               line=dict(color=color, width=3)))
+    n_static = len(fig.data)
 
-    planets = [p for p in hs.PLANETS if show_jupiter or p != "Jüpiter"]
-    for name in planets:
-        el = hs.planet_elements(name)
-        style = hs.PLANETS[name]
-        x, y, z = hs.orbit_path(el["a"], el["e"], el["i"], el["node"], el["argp"])
-        fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", name=f"{name} yörüngesi",
-                                   line=dict(color=style["renk"], width=2), opacity=0.5, showlegend=False,
-                                   hoverinfo="skip"))
-        px_, py_, pz_ = hs.position_at(el["a"], el["e"], el["i"], el["node"], el["argp"], el["M0"], el["epoch"], el["n"])
-        fig.add_trace(go.Scatter3d(x=[px_], y=[py_], z=[pz_], mode="markers+text", text=[name],
-                                   textposition="top center", name=name,
-                                   marker=dict(size=style["boy"], color=style["renk"])))
+    def frame_traces(k: int):
+        tail = slice(max(0, k - int(20 / (jd[1] - jd[0]))), k + 1)  # son 20 günlük iz
+        e, a = earth[k], ast[k]
+        mid = (e + a) / 2
+        return [
+            go.Scatter3d(x=ast[tail, 0], y=ast[tail, 1], z=ast[tail, 2], mode="lines", hoverinfo="skip",
+                         line=dict(color=color, width=7), opacity=0.5),
+            go.Scatter3d(x=[e[0], a[0]], y=[e[1], a[1]], z=[e[2], a[2]], mode="lines", hoverinfo="skip",
+                         line=dict(color="white", width=3, dash="dash")),
+            go.Scatter3d(x=[e[0]], y=[e[1]], z=[e[2]], mode="markers+text", text=["Dünya"],
+                         textposition="bottom center", textfont=dict(color=EARTH_COLOR, size=12),
+                         marker=dict(size=9, color=EARTH_COLOR, line=dict(width=1, color="white")), hoverinfo="skip"),
+            go.Scatter3d(x=[a[0]], y=[a[1]], z=[a[2]], mode="markers+text", text=[name],
+                         textposition="top center", textfont=dict(color=color, size=12),
+                         marker=dict(size=7, color=color, symbol="diamond", line=dict(width=1, color="white")),
+                         hoverinfo="skip"),
+            go.Scatter3d(x=[mid[0]], y=[mid[1]], z=[mid[2]], mode="text", text=[f"{tr_sayi(dist[k], 1)} LD"],
+                         textfont=dict(color="white", size=13), hoverinfo="skip"),
+        ]
 
-    palette = ["#ff4d6d", "#c77dff", "#80ffdb", "#ffbe0b", "#fb5607"]
-    for k, ast in enumerate(asteroids):
-        el = ast["el"]
-        color = palette[k % len(palette)]
-        x, y, z = hs.orbit_path(el["a"], el["e"], el["i"], el["node"], el["argp"], 500)
-        fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", name=f"☄️ {ast['isim']}",
-                                   line=dict(color=color, width=4, dash="dash" if not ast["tehlikeli"] else "solid")))
-        px_, py_, pz_ = hs.position_at(el["a"], el["e"], el["i"], el["node"], el["argp"], el["M0"], el["epoch"], el["n"])
-        fig.add_trace(go.Scatter3d(x=[px_], y=[py_], z=[pz_], mode="markers+text", text=[ast["isim"]],
-                                   textposition="bottom center", showlegend=False,
-                                   marker=dict(size=6, color=color, symbol="diamond", line=dict(width=1, color="white")),
-                                   hovertext=f"{ast['isim']}<br>a={el['a']:.2f} AU, e={el['e']:.2f}, i={el['i']:.1f}°",
-                                   hoverinfo="text"))
+    def title(k: int) -> str:
+        when = hs.jd_to_datetime(jd[k])
+        return (f"<b>{tr_tarih(when, True)} {when.year}</b> · Dünya'ya mesafe: <b>{tr_sayi(dist[k], 1)} LD</b>"
+                f" ({tr_sayi(dist[k] * hs.LD_KM / 1e6, 2)} milyon km) · {_days_label(jd[k] - jd_ca)}")
 
-    # Arka plana rastgele yıldızlar (sabit tohum -> her seferinde aynı gökyüzü)
-    rng = np.random.default_rng(42)
-    lim = 6 if show_jupiter else 3
-    stars = rng.uniform(-lim, lim, size=(400, 3))
-    fig.add_trace(go.Scatter3d(x=stars[:, 0], y=stars[:, 1], z=stars[:, 2] / 2, mode="markers",
-                               marker=dict(size=1.2, color="white", opacity=0.5), hoverinfo="skip", showlegend=False))
+    for tr in frame_traces(k_ca):
+        fig.add_trace(tr)
+    dyn = list(range(n_static, len(fig.data)))
+    fig.frames = [go.Frame(data=frame_traces(k), traces=dyn, name=str(i), layout=dict(title_text=title(k)))
+                  for i, k in enumerate(idx)]
+    ca_pos = idx.index(k_ca)
 
+    lim = float(np.clip(el["a"] * (1 + el["e"]) * 1.1, 1.3, 3.5))
     axis = dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title="",
-                range=[-lim, lim])
+                range=[-lim, lim], showspikes=False)
+    play = dict(frame=dict(duration=180, redraw=True), fromcurrent=True, transition=dict(duration=0), mode="immediate")
+    jump = dict(frame=dict(duration=0, redraw=True), transition=dict(duration=0), mode="immediate")
     fig.update_layout(
+        title=dict(text=title(k_ca), x=0.01, y=0.98, font=dict(size=14)),
         scene=dict(xaxis=axis, yaxis=axis, zaxis=dict(axis, range=[-lim / 2, lim / 2]),
-                   aspectmode="manual", aspectratio=dict(x=1, y=1, z=0.5),
-                   bgcolor="#02030a", camera=dict(eye=dict(x=0.9, y=0.9, z=0.7))),
-        legend=dict(orientation="h", y=0.02),
+                   aspectmode="manual", aspectratio=dict(x=1, y=1, z=0.5), bgcolor="#02030a",
+                   camera=dict(eye=dict(x=0.0, y=-1.05, z=0.75))),
+        showlegend=False,
+        updatemenus=[dict(
+            type="buttons", direction="left", x=0, y=1.0, yanchor="bottom", xanchor="left", showactive=False,
+            pad=dict(t=30), bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"),
+            buttons=[
+                dict(label="▶ Oynat", method="animate", args=[[str(i) for i in range(len(idx))], play]),
+                dict(label="⏸ Durdur", method="animate", args=[[None], jump]),
+                dict(label="◎ En yakın an", method="animate", args=[[str(ca_pos)], jump]),
+            ],
+        )],
+        sliders=[dict(
+            active=ca_pos, y=0, len=1, pad=dict(t=0), ticklen=0, font=dict(color="rgba(0,0,0,0)", size=1),
+            currentvalue=dict(visible=False),
+            steps=[dict(label=str(i), method="animate", args=[[str(i)], jump]) for i in range(len(idx))],
+        )],
     )
-    return _dark(fig, 720)
+    fig = _dark(fig, 640)
+    fig.update_layout(margin=dict(l=0, r=0, t=90, b=0))
+    return fig
+
+
+def flyby_geocentric(track: dict, name: str, hazardous: bool, mark_every_days: int = 10) -> go.Figure:
+    """
+    Dünya merkezli geçiş yolu (LD). Düzlem: x = asteroidin hareket yönü, y = en yakın noktaya doğru.
+    Böylece en yakın nokta tam olarak (0, en yakın mesafe) olur ve Ay yörüngesiyle doğrudan kıyaslanır.
+    """
+    pl, jd, dist = track["plane"], track["jd"], track["dist_ld"]
+    jd_ca, d_ca = track["ca"]["jd"], track["ca"]["dist_ld"]
+    color = _asteroid_color(hazardous)
+    rel_days = jd - jd_ca
+    hover = [f"{tr_tarih(hs.jd_to_datetime(j), True)} · {tr_sayi(d, 1)} LD<br>{_days_label(r)}"
+             for j, d, r in zip(jd, dist, rel_days)]
+
+    fig = go.Figure()
+    th = np.linspace(0, 2 * np.pi, 181)
+    fig.add_trace(go.Scatter(x=np.cos(th), y=np.sin(th), mode="lines", line=dict(color="#bdc3c7", dash="dash", width=1),
+                             hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=pl[:, 0], y=pl[:, 1], mode="lines", line=dict(color=color, width=3),
+                             hovertext=hover, hoverinfo="text"))
+    # Gün işaretleri
+    marks = [i for i, r in enumerate(rel_days) if abs(r - round(r)) < 1e-6 and round(r) % mark_every_days == 0
+             and round(r) != 0]
+    fig.add_trace(go.Scatter(
+        x=pl[marks, 0], y=pl[marks, 1], mode="markers+text", marker=dict(size=6, color=color),
+        text=[f"{int(round(rel_days[i])):+d} g" for i in marks], textposition="top center",
+        textfont=dict(size=10, color="#aab4d4"), hoverinfo="skip"))
+    # Dünya ve en yakın nokta
+    fig.add_trace(go.Scatter(x=[0], y=[0], mode="markers+text", text=["Dünya"], textposition="bottom center",
+                             textfont=dict(color="#e8ecf5"), hoverinfo="skip",
+                             marker=dict(size=16, color=EARTH_COLOR, line=dict(width=2, color="#9fd3ff"))))
+    fig.add_trace(go.Scatter(x=[0, 0], y=[0, d_ca], mode="lines", line=dict(color="white", dash="dot", width=1),
+                             hoverinfo="skip"))
+    when = hs.jd_to_datetime(jd_ca)
+    fig.add_trace(go.Scatter(x=[0], y=[d_ca], mode="markers", marker=dict(size=11, color=color, symbol="diamond",
+                                                                          line=dict(width=1, color="white")),
+                             hoverinfo="skip"))
+    fig.add_annotation(x=0, y=d_ca, text=(f"<b>En yakın: {tr_sayi(d_ca, 2)} LD</b><br>"
+                                          f"{tr_sayi(d_ca * hs.LD_KM / 1e6, 2)} milyon km · {tr_tarih(when, True)} {when:%H:%M}"),
+                       showarrow=True, arrowcolor="#aab4d4", ax=70, ay=-40, font=dict(size=11, color="#e8ecf5"),
+                       bgcolor="rgba(22,28,51,0.85)", bordercolor="#2c3566")
+    # Hareket yönü oku: en yakın noktadan biraz sonra
+    k_ca = int(np.argmin(np.abs(jd - jd_ca)))
+    k_arrow = min(len(pl) - 1, k_ca + max(2, int(1.5 / (jd[1] - jd[0]))))
+    fig.add_annotation(x=pl[k_arrow, 0], y=pl[k_arrow, 1], ax=pl[k_ca, 0], ay=pl[k_ca, 1],
+                       xref="x", yref="y", axref="x", ayref="y", text="", showarrow=True,
+                       arrowhead=3, arrowsize=1.6, arrowwidth=2, arrowcolor=color)
+    fig.add_annotation(x=0.72, y=-0.72, text="Ay yörüngesi", showarrow=False, font=dict(size=10, color="#bdc3c7"),
+                       xanchor="left")
+
+    lim = max(d_ca * 2.2, 3.0)
+    fig.update_layout(
+        xaxis=dict(range=[-lim, lim], title="LD (Ay mesafesi)", zeroline=False, gridcolor="#1c2342"),
+        yaxis=dict(range=[-lim * 0.55, lim * 1.15], scaleanchor="x", scaleratio=1, zeroline=False,
+                   gridcolor="#1c2342", title=""),
+        showlegend=False, hovermode="closest",
+    )
+    fig = _dark(fig, 640)
+    fig.update_layout(margin=dict(l=10, r=10, t=20, b=10))
+    return fig
 
 
 # ---------------------------------------------------------------------------

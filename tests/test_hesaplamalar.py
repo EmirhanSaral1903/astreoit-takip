@@ -68,6 +68,31 @@ class CarpmaTest(unittest.TestCase):
         self.assertEqual(kraterler, sorted(kraterler))
 
 
+class YakinGecisTest(unittest.TestCase):
+    # 2015 VH65'in JPL SBDB yörünge elemanları (epok JD 2461200.5). NASA: 10 Kas 2026 00:24'te 9,69 LD.
+    VH65 = dict(a=0.8516176264950035, e=0.2283125313439746, i=13.37760020312938, node=227.0800922936557,
+                argp=330.2547173366041, M0=30.61122371056878, epoch=2461200.5, n=1.25411427510895)
+
+    def test_nasa_ile_uyumlu(self):
+        jd = hs.julian_date(datetime(2026, 11, 10, 0, 24, tzinfo=timezone.utc))
+        tr = hs.flyby_track(self.VH65, jd)
+        self.assertAlmostEqual(tr["ca"]["dist_ld"], 9.69, delta=0.1)
+        self.assertLess(abs(tr["ca"]["jd"] - jd) * 24, 2)  # 2 saatten az fark
+        self.assertAlmostEqual(tr["ca"]["hiz_kms"], 7.98, delta=0.2)
+
+    def test_gecis_duzleminde_en_yakin_nokta_y_ekseninde(self):
+        jd = hs.julian_date(datetime(2026, 11, 10, 0, 24, tzinfo=timezone.utc))
+        tr = hs.flyby_track(self.VH65, jd)
+        k = int(tr["dist_ld"].argmin())
+        x, y = tr["plane"][k]
+        self.assertLess(abs(x), 0.5)
+        self.assertAlmostEqual(y, tr["dist_ld"][k], delta=0.05)
+
+    def test_jd_donusumu_geri_doner(self):
+        dt = datetime(2026, 11, 10, 0, 24, tzinfo=timezone.utc)
+        self.assertLess(abs((hs.jd_to_datetime(hs.julian_date(dt)) - dt).total_seconds()), 1)
+
+
 class VeriTest(unittest.TestCase):
     def test_tarih_parcalama(self):
         parcalar = list(na._date_chunks(date(2026, 1, 1), date(2026, 1, 20)))

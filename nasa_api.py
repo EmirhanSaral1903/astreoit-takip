@@ -203,6 +203,49 @@ def parse_history(neo: dict) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# 4b) JPL KÜÇÜK CİSİM VERİTABANI (SBDB) - YÖRÜNGE ELEMANLARI
+# ---------------------------------------------------------------------------
+# NeoWs'un aksine API anahtarı ve saatlik istek limiti yoktur; 3D sekmesi bunu kullanır.
+SBDB_URL = "https://ssd-api.jpl.nasa.gov/sbdb.api"
+ORBIT_CLASSES_TR = {
+    "APO": "Apollo (Dünya yörüngesini dışarıdan keser)",
+    "ATE": "Aten (Dünya yörüngesini içeriden keser)",
+    "AMO": "Amor (Dünya yörüngesinin hemen dışında)",
+    "IEO": "Atira (tamamen Dünya yörüngesinin içinde)",
+}
+
+
+def fetch_sbdb(neo_id: str, timeout: int = 30) -> dict:
+    """
+    NeoWs id'si (JPL SPK-ID ile aynıdır) ile tam hassasiyetli yörünge elemanlarını çeker.
+    Dönen sözlük hesaplamalar.position_at ile uyumlu 'el' alanını içerir.
+    """
+    try:
+        response = requests.get(SBDB_URL, params={"spk": neo_id, "full-prec": "true"}, timeout=timeout)
+    except requests.RequestException as exc:
+        raise NasaApiError(f"JPL SBDB'ye bağlanılamadı: {exc}") from exc
+    if not response.ok:
+        raise NasaApiError(f"JPL SBDB hatası: HTTP {response.status_code}")
+    data = response.json()
+    if "orbit" not in data:
+        raise NasaApiError(data.get("message", "JPL SBDB bu cisim için yörünge döndürmedi."))
+
+    orbit = data["orbit"]
+    el = {e["name"]: float(e["value"]) for e in orbit["elements"] if e.get("value") not in (None, "")}
+    cls = (data.get("object", {}).get("orbit_class") or {})
+    return {
+        "isim": data.get("object", {}).get("fullname", str(neo_id)).strip(),
+        "el": dict(a=el["a"], e=el["e"], i=el["i"], node=el["om"], argp=el["w"], M0=el["ma"],
+                   epoch=float(orbit["epoch"]), n=el["n"]),
+        "periyot_gun": el.get("per"),
+        "gunberi_au": el.get("q"),
+        "gunote_au": el.get("ad"),
+        "moid_au": float(orbit["moid"]) if orbit.get("moid") else None,
+        "sinif": ORBIT_CLASSES_TR.get(cls.get("code"), cls.get("name", "-")),
+    }
+
+
+# ---------------------------------------------------------------------------
 # 5) BOYUT KIYASLAMASI
 # ---------------------------------------------------------------------------
 SIZE_REFERENCES = {

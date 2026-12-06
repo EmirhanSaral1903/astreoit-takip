@@ -14,7 +14,7 @@ import math
 import os
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -55,6 +55,7 @@ from nasa_api import (
     fetch_apod,
     fetch_feed,
     fetch_neo,
+    fetch_sbdb,
     load_json,
     parse_feed,
     parse_history,
@@ -78,6 +79,12 @@ def get_data(start: date, end: date, api_key: str) -> dict:
 def get_neo(neo_id: str, api_key: str) -> dict:
     """Tek asteroit sorgusunu 1 gün önbellekler."""
     return fetch_neo(neo_id, api_key)
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_sbdb(neo_id: str) -> dict:
+    """JPL SBDB yörünge elemanları - anahtarsız, 1 gün önbellek."""
+    return fetch_sbdb(neo_id)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -329,45 +336,71 @@ with tab_radar:
     st.caption("Nokta boyutu asteroidin çapını gösterir. Üzerine gelince ayrıntılar görünür. "
                "Alttaki kaydırıcıyla istediğin ana gidebilirsin.")
 
-# --- Sekme: 3D Güneş Sistemi ---
+# --- Sekme: 3D Güneş Sistemi -> Yakın geçiş zaman makinesi ---
 with tab_3d:
-    st.subheader("🪐 3D Güneş Sistemi – gerçek yörüngeler")
+    st.subheader("🪐 Yakın geçiş zaman makinesi")
     st.write(
-        "Seçtiğin asteroitlerin yörünge elemanları NASA'dan çekilir ve Kepler denklemiyle 3 boyutlu "
-        "yörüngeleri ile **bugünkü konumları** hesaplanır. Fareyle döndürebilir, tekerlekle yakınlaştırabilirsin."
+        "Bir asteroit seç: yörüngesi NASA JPL'den çekilir ve Kepler denklemiyle Dünya'ya en yakın geçişinden "
+        "60 gün önce ile 60 gün sonrası arası hesaplanır. **▶ Oynat** ile ikisini yörüngelerinde izle; "
+        "sağdaki grafik aynı geçişi Dünya'dan bakınca gösterir."
     )
-    default_pick = fdf.nlargest(2, "risk")["isim"].tolist()
-    picks = st.multiselect("Asteroit seç (en fazla 5)", fdf["isim"].unique(), default=default_pick,
-                           max_selections=5)
-    show_jup = st.checkbox("Jüpiter'i de göster (ölçek büyür)")
-    # Streamlit her yenilemede tüm sekmeleri çalıştırır; bu sekme açılmasa bile API'ye istek
-    # gitmesin diye yörüngeler yalnızca kullanıcı isteyince çekilir (DEMO_KEY limitini korur).
-    load_orbits = st.toggle("🛰️ Seçili asteroitlerin yörüngelerini NASA'dan yükle",
-                            help="Her asteroit için 1 API isteği atar (sonuç 1 gün önbelleklenir).")
-    asteroids_3d = []
-    for name in (picks if load_orbits else []):
-        r = fdf[fdf["isim"] == name].iloc[0]
-        try:
-            with st.spinner(f"{name} yörüngesi çekiliyor..."):
-                neo = get_neo(str(r["id"]), api_key)
-            asteroids_3d.append({"isim": name, "el": hs.asteroid_elements(neo["orbital_data"]),
-                                 "tehlikeli": bool(r["tehlikeli"]), "orbit": neo["orbital_data"]})
-        except (NasaApiError, KeyError, ValueError) as err:
-            st.warning(f"{name} için yörünge verisi alınamadı: {err}")
-    st.plotly_chart(gr.solar_system_3d(asteroids_3d, show_jupiter=show_jup), width="stretch")
-    if asteroids_3d:
-        st.dataframe(pd.DataFrame([{
-            "Asteroit": a["isim"],
-            "Yarı büyük eksen (AU)": round(a["el"]["a"], 3),
-            "Dışmerkezlik": round(a["el"]["e"], 3),
-            "Eğim (°)": round(a["el"]["i"], 2),
-            "Periyot (gün)": round(float(a["orbit"].get("orbital_period", 0)), 0),
-            "Günberi (AU)": round(float(a["orbit"].get("perihelion_distance", 0)), 3),
-            "Günöte (AU)": round(float(a["orbit"].get("aphelion_distance", 0)), 3),
-            "Yörünge sınıfı": a["orbit"].get("orbit_class", {}).get("orbit_class_type", "-"),
-        } for a in asteroids_3d]), hide_index=True, width="stretch")
-        st.caption("Düz çizgi = potansiyel tehlikeli, kesikli çizgi = tehlikesiz. "
-                   "AU (astronomik birim) = Dünya–Güneş arası ortalama uzaklık ≈ 149,6 milyon km.")
+    opts = fdf.sort_values("mesafe_ay")
+    sel = st.selectbox(
+        "Asteroit seç (en yakından geçenler üstte)", opts.index,
+        format_func=lambda i: (f"{opts.at[i, 'isim']} · {gr.tr_sayi(opts.at[i, 'mesafe_ay'], 1)} LD · "
+                               f"{gr.tr_tarih(opts.at[i, 'tarih'], True)}"
+                               + (" · ⚠️ tehlikeli" if opts.at[i, "tehlikeli"] else "")),
+    )
+    row3 = fdf.loc[sel]
+    try:
+        with st.spinner("Yörünge NASA JPL'den çekiliyor..."):
+            orb = get_sbdb(str(row3["id"]))
+    except NasaApiError as err:
+        st.warning(f"{row3['isim']} için yörünge verisi alınamadı: {err}")
+    else:
+        t_ca = gr._approach_time(fdf.loc[[sel]]).iloc[0].to_pydatetime().replace(tzinfo=timezone.utc)
+        track = hs.flyby_track(orb["el"], hs.julian_date(t_ca))
+        ca = track["ca"]
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("En yakın geçiş (NASA)", f"{gr.tr_sayi(row3['mesafe_ay'], 2)} LD",
+                  f"{gr.tr_sayi(row3['mesafe_km'] / 1e6, 2)} milyon km", delta_color="off")
+        q2.metric("Bizim hesabımız", f"{gr.tr_sayi(ca['dist_ld'], 2)} LD",
+                  f"fark {gr.tr_sayi(abs(ca['dist_ld'] - row3['mesafe_ay']), 2)} LD", delta_color="off",
+                  help="İki cisim (Kepler) hesabı; Dünya'nın çekimi ve gezegen etkileri ihmal edildiği için yaklaşıktır.")
+        q3.metric("Göreli hız", f"{gr.tr_sayi(row3['hiz_kms'], 1)} km/s",
+                  f"{gr.tr_sayi(row3['hiz_kms'] * 3600)} km/sa", delta_color="off")
+        q4.metric("Yörünge sınıfı", orb["sinif"].split(" (")[0],
+                  orb["sinif"].split(" (")[1].rstrip(")") if " (" in orb["sinif"] else None, delta_color="off")
+
+        g1, g2 = st.columns([3, 2])
+        with g1:
+            st.plotly_chart(gr.flyby_3d(track, orb["el"], row3["isim"], bool(row3["tehlikeli"])),
+                            width="stretch", config={"displayModeBar": False})
+            st.caption("Güneş merkezli görünüm. Mavi = Dünya ve yörüngesi; "
+                       f"{'kırmızı' if row3['tehlikeli'] else 'turuncu'} = asteroit. Fareyle döndür, tekerlekle yakınlaştır. "
+                       "Ölçekte 1 LD çok küçük olduğundan en yakın anda iki cisim üst üste görünebilir.")
+        with g2:
+            st.plotly_chart(gr.flyby_geocentric(track, row3["isim"], bool(row3["tehlikeli"])),
+                            width="stretch", config={"displayModeBar": False})
+            st.caption("Dünya merkezli görünüm: asteroidin Dünya'nın yanından geçiş yolu. Kesikli çember Ay'ın "
+                       "yörüngesi. '-10 g' = en yakın andan 10 gün önce. Çizginin üzerine gelince tarih ve mesafe görünür.")
+
+        with st.expander("📐 Yörünge bilgileri"):
+            el3 = orb["el"]
+            st.dataframe(pd.DataFrame([
+                ("Yörünge sınıfı", orb["sinif"]),
+                ("Yarı büyük eksen", f"{gr.tr_sayi(el3['a'], 3)} AU"),
+                ("Dışmerkezlik", gr.tr_sayi(el3["e"], 3)),
+                ("Eğim (ekliptiğe göre)", f"{gr.tr_sayi(el3['i'], 2)}°"),
+                ("Güneş etrafında bir tur", f"{gr.tr_sayi(orb['periyot_gun'] or 0)} gün"),
+                ("Güneş'e en yakın (günberi)", f"{gr.tr_sayi(orb['gunberi_au'] or 0, 3)} AU"),
+                ("Güneş'e en uzak (günöte)", f"{gr.tr_sayi(orb['gunote_au'] or 0, 3)} AU"),
+                ("Dünya yörüngesine en yakın mesafe (MOID)",
+                 f"{gr.tr_sayi(orb['moid_au'] * hs.AU_KM / hs.LD_KM, 1)} LD" if orb["moid_au"] else "-"),
+            ], columns=["Özellik", "Değer"]), hide_index=True, width="stretch")
+            st.caption("AU (astronomik birim) = Dünya–Güneş ortalama uzaklığı ≈ 149,6 milyon km. "
+                       "MOID, iki yörüngenin birbirine en çok yaklaştığı yerdir; 0,05 AU (~19,5 LD) altı ve "
+                       "yeterince büyük cisimler 'potansiyel tehlikeli' sayılır. Kaynak: NASA JPL Small-Body Database.")
 
 # --- Sekme: Çarpma simülatörü ---
 with tab_impact:

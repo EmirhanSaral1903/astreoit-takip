@@ -99,6 +99,81 @@ def asteroid_elements(orbital_data: dict) -> dict:
     )
 
 
+# ---------------------------------------------------------------------------
+# 1b) YAKIN GEÇİŞ İZİ: Dünya + asteroit konumları zaman içinde
+# ---------------------------------------------------------------------------
+AU_KM = 149_597_870.7
+LD_KM = 384_400.0
+# Dünya-Ay ağırlık merkezi, J2000 elemanları ve yüzyıllık değişim hızları
+# (JPL "Approximate Positions of the Planets", Tablo 1, 1800-2050). Sabit elemanlardan daha doğrudur.
+EARTH_EL = dict(a=(1.00000261, 0.00000562), e=(0.01671123, -0.00004392), i=(-0.00001531, -0.01294668),
+                L=(100.46457166, 35999.37244981), peri=(102.93768193, 0.32327364), node=(0.0, 0.0))
+
+
+def earth_xyz(jd: float) -> tuple[float, float, float]:
+    """Dünya'nın güneş merkezli ekliptik konumu (AU)."""
+    T = (jd - J2000) / 36525.0
+    v = {k: base + rate * T for k, (base, rate) in EARTH_EL.items()}
+    M = math.radians((v["L"] - v["peri"]) % 360)
+    E = solve_kepler(M, v["e"])
+    nu = 2 * math.atan2(math.sqrt(1 + v["e"]) * math.sin(E / 2), math.sqrt(1 - v["e"]) * math.cos(E / 2))
+    r = v["a"] * (1 - v["e"] * math.cos(E))
+    x, y, z = _to_ecliptic(np.array(r), np.array(nu),
+                           *np.radians([v["i"], v["node"], v["peri"] - v["node"]]))
+    return float(x), float(y), float(z)
+
+
+def body_xyz(el: dict, jd: float) -> tuple[float, float, float]:
+    """asteroid_elements / fetch_sbdb biçimindeki elemanlarla verilen andaki konum (AU)."""
+    return position_at(el["a"], el["e"], el["i"], el["node"], el["argp"], el["M0"], el["epoch"], el["n"], jd=jd)
+
+
+def _track(el: dict, jds: np.ndarray):
+    earth = np.array([earth_xyz(j) for j in jds])
+    ast = np.array([body_xyz(el, j) for j in jds])
+    return earth, ast
+
+
+def flyby_track(el: dict, jd_center: float, days: int = 60, step_days: float = 0.25) -> dict:
+    """
+    Yakın geçiş öncesi/sonrası [-days, +days] boyunca Dünya ve asteroit konumları.
+    İki cisim problemi (Kepler) ile hesaplanır; Dünya'nın çekimi ihmal edildiği için YAKLAŞIKTIR.
+
+    Dönen sözlük:
+      jd, earth (N×3 AU), ast (N×3 AU), geo_ld (N×3, Dünya merkezli, LD), dist_ld (N),
+      ca: en yakın an {jd, dist_ld, hiz_kms}, plane: geçiş düzlemindeki (x, y) koordinatları (LD)
+    """
+    jds = jd_center + np.arange(-days, days + step_days / 2, step_days)
+    earth, ast = _track(el, jds)
+    geo_ld = (ast - earth) * AU_KM / LD_KM
+    dist = np.linalg.norm(geo_ld, axis=1)
+
+    # En yakın anı ince adımla (10 dk) yeniden ara
+    k = int(np.argmin(dist))
+    fine = np.arange(jds[max(k - 1, 0)], jds[min(k + 1, len(jds) - 1)], 10 / 1440)
+    fe, fa = _track(el, fine)
+    fgeo = (fa - fe) * AU_KM / LD_KM
+    fd = np.linalg.norm(fgeo, axis=1)
+    j = int(np.argmin(fd))
+    r_ca = fgeo[j]
+    vel = (fgeo[min(j + 1, len(fine) - 1)] - fgeo[max(j - 1, 0)]) / ((fine[1] - fine[0]) * 2 * 86400)  # LD/s
+    speed_kms = float(np.linalg.norm(vel) * LD_KM)
+
+    # Geçiş düzlemi: x = hareket yönü, y = Dünya'dan en yakın noktaya doğru. En yakın nokta (0, d_min) olur.
+    u = vel / (np.linalg.norm(vel) or 1)
+    w = r_ca - np.dot(r_ca, u) * u
+    w = w / np.linalg.norm(w) if np.linalg.norm(w) > 1e-9 else np.cross(u, [0, 0, 1]) / np.linalg.norm(np.cross(u, [0, 0, 1]))
+    plane = np.column_stack([geo_ld @ u, geo_ld @ w])
+
+    return dict(jd=jds, earth=earth, ast=ast, geo_ld=geo_ld, dist_ld=dist, plane=plane,
+                ca=dict(jd=float(fine[j]), dist_ld=float(fd[j]), hiz_kms=speed_kms))
+
+
+def jd_to_datetime(jd: float):
+    """Jülyen gününü UTC datetime'a çevirir (julian_date'in tersi)."""
+    return datetime.fromtimestamp((jd - 2440587.5) * 86400.0, tz=timezone.utc)
+
+
 # ===========================================================================
 # 2) RİSK SKORU (eğitsel)
 # ===========================================================================
