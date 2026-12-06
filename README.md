@@ -12,7 +12,7 @@ yörüngelerini 3 boyutlu gösteren ve çarpma senaryolarını simüle eden inte
 | 🎯 Radar | Dünya merkezli, logaritmik mesafeli radar ekranı (gün gün oynatılabilir) |
 | 🪐 3D Güneş Sistemi | Kepler denklemiyle gerçek yörüngeler ve bugünkü konumlar |
 | 💥 Çarpma Simülatörü | Enerji, krater çapı ve hasar halkaları harita üzerinde (Collins vd. 2005) |
-| ⚠️ Risk Analizi | Çap, mesafe ve hıza dayalı eğitsel 0–100 risk puanı |
+| ⚠️ Risk Analizi | Parçalarına ayrılmış eğitsel dikkat puanı, NASA'nın PHA ölçütleriyle tehlike haritası ve NASA/JPL Sentry'den gerçek çarpma olasılıkları (Torino/Palermo) |
 | 📊 İstatistikler | Günlük sayı, tehlike oranı, çap dağılımı |
 | 📋 Veri Tablosu | Filtrelenebilir tablo, CSV/JSON indirme, asteroit detayı ve tüm yaklaşma geçmişi |
 
@@ -48,7 +48,7 @@ adresinden ücretsiz kişisel anahtar alıp şu yollardan biriyle verebilirsiniz
 ```
 app.py            Streamlit arayüzü (kenar çubuğu, sekmeler)
 nasa_api.py       NASA API istekleri, JSON → DataFrame dönüşümü, kaydet/yükle
-hesaplamalar.py   Yörünge mekaniği, risk puanı, çarpma etkileri (arayüzden bağımsız)
+hesaplamalar.py   Yörünge mekaniği, dikkat puanı, çarpma etkileri (arayüzden bağımsız)
 gorseller.py      Plotly grafikleri (radar, 3D, harita, göstergeler)
 data/             Örnek / kaydedilmiş NeoWs JSON dosyaları
 tests/            Birim testleri
@@ -64,6 +64,6 @@ python -m unittest discover tests
 
 ## Not
 
-Risk puanı ve çarpma hesapları **eğitim amaçlı yaklaşık** değerlerdir. Resmî çarpma riski
-ölçekleri Torino ve Palermo ölçekleridir; güncel resmî değerlendirme için
-[NASA CNEOS Sentry](https://cneos.jpl.nasa.gov/sentry/) sayfasına bakın.
+Dikkat puanı ve çarpma hesapları **eğitim amaçlı yaklaşık** değerlerdir. Gerçek çarpma olasılıkları
+Risk Analizi sekmesinde doğrudan [NASA CNEOS Sentry](https://cneos.jpl.nasa.gov/sentry/)
+verisinden (anahtarsız JPL API) gösterilir.

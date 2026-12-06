@@ -181,19 +181,54 @@ def _clip01(x):
     return np.clip(x, 0.0, 1.0)
 
 
+def risk_components(diameter_m, distance_ld, velocity_kms, hazardous) -> dict:
+    """
+    Dikkat puanının parçaları (puan cinsinden; toplamları en fazla 110, sonra 100'e kırpılır).
+      - Çap    (en çok 50): 10 m -> 0, 1 km ve üzeri -> 50   (logaritmik)
+      - Mesafe (en çok 35): 0,1 LD ve altı -> 35, 100 LD ve üzeri -> 0 (logaritmik)
+      - Hız    (en çok 15): 5 km/s -> 0, 40 km/s -> 15
+      - NASA 'potansiyel tehlikeli' dediyse +10
+    pandas Series ya da tek sayı ile çalışır.
+    """
+    return {
+        "cap": 50 * _clip01(np.log10(np.maximum(diameter_m, 1e-3) / 10) / 2),
+        "mesafe": 35 * _clip01(1 - np.log10(np.maximum(distance_ld, 1e-3) / 0.1) / 3),
+        "hiz": 15 * _clip01((np.asarray(velocity_kms, dtype=float) - 5) / 35),
+        "pha": 10 * np.asarray(hazardous, dtype=float),
+    }
+
+
 def risk_score(diameter_m, distance_ld, velocity_kms, hazardous):
-    """
-    0-100 arası eğitsel risk puanı (pandas Series ya da tek sayı ile çalışır).
-      - Çap   (%50): 10 m -> 0, 1 km ve üzeri -> 1   (logaritmik)
-      - Mesafe(%35): 0.1 LD ve altı -> 1, 100 LD ve üzeri -> 0 (logaritmik)
-      - Hız   (%15): 5 km/s -> 0, 40 km/s -> 1
-      - NASA 'potansiyel tehlikeli' dediyse +10 puan
-    """
-    s = _clip01(np.log10(np.maximum(diameter_m, 1e-3) / 10) / 2)
-    d = _clip01(1 - np.log10(np.maximum(distance_ld, 1e-3) / 0.1) / 3)
-    v = _clip01((velocity_kms - 5) / 35)
-    score = 100 * (0.50 * s + 0.35 * d + 0.15 * v) + 10 * np.asarray(hazardous, dtype=float)
-    return np.clip(np.round(score, 1), 0, 100)
+    """0-100 arası eğitsel 'dikkat puanı' (bkz. risk_components). Gerçek çarpma olasılığı DEĞİLDİR."""
+    c = risk_components(diameter_m, distance_ld, velocity_kms, hazardous)
+    return np.clip(np.round(c["cap"] + c["mesafe"] + c["hiz"] + c["pha"], 1), 0, 100)
+
+
+def risk_explanation(diameter_m, distance_ld, velocity_kms, hazardous) -> list[str]:
+    """Puanı sade Türkçe cümlelerle açıklar (tek asteroit için)."""
+    c = {k: float(v) for k, v in risk_components(diameter_m, distance_ld, velocity_kms, hazardous).items()}
+    main = max(("cap", "mesafe", "hiz"), key=lambda k: c[k])
+    names = {"cap": "büyüklüğünden", "mesafe": "Dünya'ya yakınlığından", "hiz": "hızından"}
+    out = [f"Puanın en büyük kısmı {names[main]} geliyor."]
+    if diameter_m >= PHA_DIAMETER_M:
+        out.append(f"~{_tr(diameter_m)} m çapıyla, NASA'nın dikkat ettiği {PHA_DIAMETER_M} m sınırının üzerinde.")
+    else:
+        out.append(f"~{_tr(diameter_m)} m çapıyla {PHA_DIAMETER_M} m sınırının altında; çarpsa bile bölgesel etki yapar.")
+    if distance_ld < 1:
+        out.append(f"{_tr(distance_ld, 2)} Ay mesafesi: Ay'dan bile yakın geçiyor.")
+    elif distance_ld <= PHA_DISTANCE_LD:
+        out.append(f"{_tr(distance_ld, 1)} Ay mesafesi: astronomik ölçekte yakın sayılır.")
+    else:
+        out.append(f"{_tr(distance_ld, 1)} Ay mesafesi: rahat bir uzaklık.")
+    if hazardous:
+        out.append("NASA bu cismi 'potansiyel tehlikeli' sınıfında tutuyor (+10 puan): büyük ve yörüngesi Dünya'nınkine yakın.")
+    out.append("Bu geçişte Dünya'ya çarpma ihtimali yok; puan yalnızca ne kadar dikkat çektiğini gösterir.")
+    return out
+
+
+# NASA'nın "potansiyel tehlikeli asteroit" (PHA) ölçütleri: H <= 22 (~140 m) ve MOID <= 0,05 AU
+PHA_DIAMETER_M = 140
+PHA_DISTANCE_LD = 0.05 * AU_KM / LD_KM  # ~19,5 LD
 
 
 RISK_LEVELS = [  # (üst sınır, etiket, renk)
@@ -672,3 +707,46 @@ def affected_cities(model: dict, lat: float, lon: float, cities: dict, limit: in
             rows.append(dict(sehir=name, lat=la, lon=lo, km=r, siddet=level, etki=text, renk=color,
                              sok_varis=effects_at(model, r)["sok_varis_s"]))
     return sorted(rows, key=lambda x: x["km"])[:limit]
+
+
+# ===========================================================================
+# 4) NASA SENTRY: GERÇEK ÇARPMA OLASILIKLARI
+# ===========================================================================
+TORINO_LEVELS = [  # (en düşük seviye, en yüksek, renk, ad, açıklama)
+    (0, 0, "#ffffff", "Tehlike yok", "Çarpma olasılığı sıfır ya da ihmal edilebilir."),
+    (1, 1, "#2ecc71", "Normal", "Rutin keşif; ek gözlemle büyük olasılıkla 0'a iner."),
+    (2, 4, "#f1c40f", "Dikkat gerektirir", "Gökbilimcilerin yakından izlemesi gereken yakın geçiş."),
+    (5, 7, "#e67e22", "Tehdit edici", "Ciddi ama belirsiz tehdit; hükümetlerle acil durum planı."),
+    (8, 10, "#e74c3c", "Kesin çarpma", "Yerel felaketten küresel felakete kadar kesin çarpma."),
+]
+
+
+def format_probability(ip: float) -> str:
+    """0.000571 -> '1 / 1.749' biçiminde, okunur olasılık."""
+    if ip is None or ip <= 0:
+        return "-"
+    n = 1 / ip
+    if n < 10:
+        return f"%{_tr(ip * 100, 1)}"
+    if n >= 1e6:
+        return f"1 / {_tr(n / 1e6, 1)} milyon"
+    return f"1 / {_tr(n)}"
+
+
+def palermo_text(ps: float) -> tuple[str, str]:
+    """Palermo ölçeği değerine (etiket, renk)."""
+    if ps >= 0:
+        return "Arka plan riskinden yüksek – endişe verici", "#e74c3c"
+    if ps >= -2:
+        return "İzlenmeye değer", "#f1c40f"
+    return "Arka plan riskinin çok altında", "#2ecc71"
+
+
+def sentry_name_keys(name: str) -> set[str]:
+    """'274138 (2008 FU6)' -> {'274138', '2008 FU6'}; Sentry 'des' alanıyla eşleştirmek için."""
+    name = name.strip()
+    keys = {name}
+    if "(" in name:
+        head, _, rest = name.partition("(")
+        keys |= {head.strip(), rest.rstrip(")").strip()}
+    return {k for k in keys if k}

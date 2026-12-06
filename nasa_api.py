@@ -286,3 +286,54 @@ def fetch_apod(api_key: str = "DEMO_KEY", timeout: int = 20) -> dict:
     if not response.ok:
         raise NasaApiError(f"APOD alınamadı: HTTP {response.status_code}")
     return response.json()
+
+
+# ---------------------------------------------------------------------------
+# 7) JPL SENTRY - GERÇEK ÇARPMA OLASILIKLARI (anahtarsız)
+# ---------------------------------------------------------------------------
+SENTRY_URL = "https://ssd-api.jpl.nasa.gov/sentry.api"
+
+
+def fetch_sentry(timeout: int = 30) -> pd.DataFrame:
+    """
+    NASA/JPL Sentry izleme listesini (önümüzdeki 100 yılda Dünya'ya çarpma olasılığı sıfır olmayan
+    cisimler) tablo olarak döndürür.
+    """
+    try:
+        response = requests.get(SENTRY_URL, timeout=timeout)
+    except requests.RequestException as exc:
+        raise NasaApiError(f"JPL Sentry'ye bağlanılamadı: {exc}") from exc
+    if not response.ok:
+        raise NasaApiError(f"JPL Sentry hatası: HTTP {response.status_code}")
+    rows = response.json().get("data", [])
+    if not rows:
+        raise NasaApiError("JPL Sentry boş liste döndürdü.")
+
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    out = []
+    for r in rows:
+        years = str(r.get("range") or "").split("-")
+        out.append({
+            "isim": _clean_name(r.get("fullname") or r.get("des", "")),
+            "des": r.get("des", ""),
+            "olasilik": num(r.get("ip")),
+            "palermo": num(r.get("ps_cum")),
+            "torino": int(num(r.get("ts_max")) or 0),
+            "cap_m": (num(r.get("diameter")) or 0) * 1000 or None,
+            "hiz_kms": num(r.get("v_inf")),
+            "H": num(r.get("h")),
+            "olasi_carpma_sayisi": int(r.get("n_imp") or 0),
+            "ilk_yil": int(years[0]) if years and years[0].isdigit() else None,
+            "son_yil": int(years[-1]) if years and years[-1].isdigit() else None,
+            "son_gozlem": r.get("last_obs"),
+        })
+    df = pd.DataFrame(out)
+    # Sentry'nin çap vermediği cisimler için parlaklıktan tahmin (albedo 0,14)
+    est = 1329 / (0.14 ** 0.5) * 10 ** (-df["H"].astype(float) / 5) * 1000
+    df["cap_m"] = df["cap_m"].fillna(est)
+    return df.sort_values("palermo", ascending=False).reset_index(drop=True)

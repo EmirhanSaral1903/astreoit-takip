@@ -41,6 +41,28 @@ class RiskTest(unittest.TestCase):
         self.assertEqual(hs.risk_score(1, 1000, 1, False), 0)
         self.assertEqual(hs.risk_score(10_000, 0.01, 80, True), 100)
 
+    def test_parcalar_toplami_puana_esit(self):
+        c = hs.risk_components(500, 5, 20, True)
+        self.assertAlmostEqual(float(sum(c.values())), float(hs.risk_score(500, 5, 20, True)), places=0)
+        self.assertAlmostEqual(float(c["pha"]), 10)
+
+    def test_aciklama_carpma_yok_der(self):
+        lines = hs.risk_explanation(1157, 20, 14.7, True)
+        self.assertIn("çarpma ihtimali yok", lines[-1])
+        self.assertIn("büyüklüğünden", lines[0])
+
+    def test_olasilik_bicimi(self):
+        self.assertEqual(hs.format_probability(5.717e-4), "1 / 1.749")
+        self.assertEqual(hs.format_probability(0), "-")
+        self.assertIn("milyon", hs.format_probability(3e-9))
+
+    def test_sentry_isim_anahtarlari(self):
+        self.assertEqual(hs.sentry_name_keys("274138 (2008 FU6)"), {"274138 (2008 FU6)", "274138", "2008 FU6"})
+        self.assertEqual(hs.sentry_name_keys("2020 DR2"), {"2020 DR2"})
+
+    def test_pha_mesafesi(self):
+        self.assertAlmostEqual(hs.PHA_DISTANCE_LD, 19.46, places=1)
+
     def test_seviye(self):
         self.assertEqual(hs.risk_level(0)[0], "Çok düşük")
         self.assertEqual(hs.risk_level(100)[0], "Çok yüksek")

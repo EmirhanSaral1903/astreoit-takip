@@ -57,6 +57,7 @@ from nasa_api import (
     fetch_feed,
     fetch_neo,
     fetch_sbdb,
+    fetch_sentry,
     load_json,
     parse_feed,
     parse_history,
@@ -86,6 +87,12 @@ def get_neo(neo_id: str, api_key: str) -> dict:
 def get_sbdb(neo_id: str) -> dict:
     """JPL SBDB yörünge elemanları - anahtarsız, 1 gün önbellek."""
     return fetch_sbdb(neo_id)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def get_sentry():
+    """NASA/JPL Sentry izleme listesi - anahtarsız, 6 saat önbellek."""
+    return fetch_sentry()
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -166,7 +173,7 @@ if df.empty:
     st.warning("Seçilen aralıkta asteroit bulunamadı.")
     st.stop()
 
-# Her asteroide eğitsel risk puanı (0-100) hesapla -> hesaplamalar.py
+# Her asteroide eğitsel dikkat puanı (0-100) hesapla -> hesaplamalar.py
 df["risk"] = hs.risk_score(df["cap_ort_m"], df["mesafe_ay"], df["hiz_kms"], df["tehlikeli"])
 
 # --- Filtreler ---
@@ -184,7 +191,7 @@ max_ld = st.sidebar.slider("Maksimum mesafe (Ay mesafesi, LD)", 1.0, ld_upper, l
 sort_col_label = st.sidebar.selectbox(
     "Sıralama ölçütü",
     ["Çap (büyükten küçüğe)", "Mesafe (yakından uzağa)", "Hız (hızlıdan yavaşa)", "Tarih",
-     "Risk puanı (yüksekten düşüğe)"],
+     "Dikkat puanı (yüksekten düşüğe)"],
 )
 top_n = st.sidebar.slider("Grafikte gösterilecek asteroit sayısı", 5, 50, 15)
 show_apod = st.sidebar.toggle("🌌 NASA günün fotoğrafını göster", value=True)
@@ -203,7 +210,7 @@ sort_map = {
     "Mesafe (yakından uzağa)": ("mesafe_km", True),
     "Hız (hızlıdan yavaşa)": ("hiz_kms", False),
     "Tarih": ("tarih", True),
-    "Risk puanı (yüksekten düşüğe)": ("risk", False),
+    "Dikkat puanı (yüksekten düşüğe)": ("risk", False),
 }
 col, asc = sort_map[sort_col_label]
 fdf = fdf.sort_values(col, ascending=asc).reset_index(drop=True)
@@ -493,38 +500,95 @@ with tab_impact:
 # --- Sekme: Risk analizi ---
 with tab_risk:
     st.subheader("⚠️ Risk analizi")
-    st.caption(
-        "Risk puanı bu proje için tasarlanmış **eğitsel** bir ölçüdür: çap %50, mesafe %35, hız %15 ağırlıklı; "
-        "NASA'nın 'potansiyel tehlikeli' dediği cisimlere +10 puan. Resmî ölçek Torino/Palermo ölçeğidir."
-    )
-    top3 = fdf.nlargest(3, "risk")
-    cards = st.columns(len(top3))
-    for col_, (_, r) in zip(cards, top3.iterrows()):
-        label, color = hs.risk_level(r["risk"])
-        col_.markdown(
-            f"<div style='border:2px solid {color};border-radius:14px;padding:14px;background:#161c33;"
-            f"text-align:center'><div style='font-size:2.2em;font-weight:700;color:{color}'>{r['risk']:.0f}</div>"
-            f"<div style='color:{color};font-weight:600'>{label}</div><div style='font-size:1.1em;margin-top:6px'>"
-            f"☄️ {r['isim']}</div><div style='color:#aab4d4;font-size:0.9em'>~{r['cap_ort_m']:,.0f} m • "
-            f"{r['mesafe_ay']:.1f} LD • {r['hiz_kms']:.1f} km/s • {r['tarih']:%d.%m}</div></div>",
-            unsafe_allow_html=True,
-        )
-    st.write("")
-    g1, g2 = st.columns([2, 3])
-    with g1:
-        risk_name = st.selectbox("Gösterge için asteroit seç", fdf.sort_values("risk", ascending=False)["isim"].unique())
+    st.info(
+        "Bu sekmede **iki farklı ölçü** var: **Dikkat puanı** bu panelin eğitsel puanıdır ve bir asteroidin "
+        "ne kadar dikkat çektiğini gösterir (çarpma olasılığı değildir). **NASA Sentry** ise gerçek çarpma "
+        "olasılıklarını hesaplayan resmî izleme sistemidir.", icon="ℹ️")
+
+    # --- A) Dikkat puanı: neden bu puan? ---
+    st.markdown("#### 🔎 Dikkat puanı: neden bu puan?")
+    a1, a2 = st.columns([2, 3])
+    with a1:
+        risk_name = st.selectbox("Asteroit seç", fdf.sort_values("risk", ascending=False)["isim"].unique(),
+                                 key="risk_ast")
         rr = fdf[fdf["isim"] == risk_name].iloc[0]
-        st.plotly_chart(gr.risk_gauge(float(rr["risk"]), risk_name), width="stretch")
-        dist = (fdf["risk"].apply(lambda s: hs.risk_level(s)[0]).value_counts()
-                .reindex([lv[1] for lv in hs.RISK_LEVELS], fill_value=0))
-        st.plotly_chart(
-            gr._dark(px.pie(values=dist.values, names=dist.index, hole=0.5, color=dist.index,
-                            color_discrete_map={lv[1]: lv[2] for lv in hs.RISK_LEVELS},
-                            title="Risk seviyelerine göre dağılım"), 330),
-            width="stretch",
-        )
-    with g2:
-        st.plotly_chart(gr.risk_bar(fdf, top_n), width="stretch")
+        st.markdown(gr.score_card_html(rr), unsafe_allow_html=True)
+        st.caption("Puan = Çap (en çok 50) + Yakınlık (en çok 35) + Hız (en çok 15) + NASA 'potansiyel tehlikeli' "
+                   "etiketi (+10); 100 ile sınırlı.")
+    with a2:
+        st.plotly_chart(gr.score_breakdown(fdf, top_n), width="stretch", config={"displayModeBar": False})
+
+    # --- B) Tehlike haritası ---
+    st.markdown("#### 🗺️ Tehlike haritası")
+    st.plotly_chart(gr.hazard_map(fdf), width="stretch", config={"displayModeBar": False})
+    st.caption(
+        f"NASA bir asteroidi **potansiyel tehlikeli** sayarsa: çapı ~{hs.PHA_DIAMETER_M} m'den büyük ve yörüngesi "
+        f"Dünya yörüngesine 0,05 AU'dan (≈ {gr.tr_sayi(hs.PHA_DISTANCE_LD, 1)} LD) daha çok yaklaşabiliyor. "
+        "Grafikteki mesafe bu geçişteki mesafedir; NASA ise yörüngelerin en yakın olabileceği mesafeye (MOID) "
+        "bakar. Bu yüzden kırmızı noktalar kırmızı köşenin dışında da görünebilir: bu geçişte uzaktan geçiyorlar "
+        "ama yörüngeleri ileride yakınlaşabilir.")
+
+    # --- C) NASA Sentry: gerçek çarpma olasılıkları ---
+    st.markdown("#### 🛰️ NASA Sentry: gerçek çarpma olasılıkları")
+    try:
+        sdf = get_sentry()
+    except NasaApiError as exc:
+        st.warning(f"Sentry verisi şu an alınamadı: {exc}")
+        sdf = None
+    if sdf is not None:
+        keys = {k: name for name in fdf["isim"].unique() for k in hs.sentry_name_keys(name)}
+        on_list = sdf[sdf["des"].isin(keys) | sdf["isim"].isin(keys)]
+        flagged = sorted(set(fdf.loc[fdf["sentry"].astype(bool), "isim"]))
+        mine = sorted({keys.get(d) or keys.get(n) for d, n in zip(on_list["des"], on_list["isim"])} | set(flagged))
+        mine = [m for m in mine if m]
+
+        s1, s2, s3 = st.columns(3)
+        s1.metric("Sentry'nin izlediği cisim", gr.tr_sayi(len(sdf)))
+        s2.metric("En yüksek Torino seviyesi", int(sdf["torino"].max()),
+                  help="0 = tehlike yok. Şu anda hiçbir cisim 1'in üzerinde değil.")
+        s3.metric("Senin listende Sentry'de olan", len(mine))
+        if mine:
+            st.success("Listendeki şu asteroitler Sentry izleme listesinde: **" + "**, **".join(mine) + "**. "
+                       "Bu, çarpma olasılıklarının sıfır olmadığı anlamına gelir; ama olasılık son derece küçüktür.")
+            if not on_list.empty:
+                st.dataframe(
+                    pd.DataFrame({"Asteroit": on_list["isim"],
+                                  "Çarpma olasılığı": on_list["olasilik"].map(hs.format_probability),
+                                  "Olası yıllar": [f"{a}–{b}" if a != b else f"{a}" for a, b in
+                                                   zip(on_list["ilk_yil"], on_list["son_yil"])],
+                                  "Palermo": on_list["palermo"].map(lambda v: gr.tr_sayi(v, 2)),
+                                  "Torino": on_list["torino"]}),
+                    hide_index=True, width="stretch")
+        else:
+            st.success("Listendeki asteroitlerin hiçbiri Sentry izleme listesinde değil: önümüzdeki 100 yılda "
+                       "Dünya'ya çarpma olasılıkları sıfır kabul ediliyor.")
+
+        st.markdown("**Palermo ölçeğine göre en çok izlenen cisimler**")
+        st.markdown(gr.sentry_cards_html(sdf, 4), unsafe_allow_html=True)
+        st.write("")
+        st.plotly_chart(gr.sentry_scatter(sdf, set(mine)), width="stretch", config={"displayModeBar": False})
+
+        st.markdown("**Torino ölçeği** (halka açık tehlike ölçeği, 0–10)")
+        st.markdown(gr.torino_scale_html(int(sdf["torino"].max())), unsafe_allow_html=True)
+        st.caption(
+            "Torino ölçeği olasılığı ve çarpmanın etkisini birlikte değerlendirir. **Palermo ölçeği** ise bilimsel "
+            "karşılaştırma içindir: 0'ın üzeri endişe vericidir, −2 ile 0 arası izlenmeye değer, −2'nin altı "
+            "arka plandaki doğal riskten çok küçüktür. Yeni gözlemler geldikçe olasılıklar genellikle sıfıra iner.")
+
+        with st.expander("🔍 Sentry listesinin tamamı"):
+            q = st.text_input("Asteroit ara", placeholder="Bennu, 2008 JL3 …")
+            view = sdf if not q else sdf[sdf["isim"].str.contains(q, case=False, regex=False)]
+            st.dataframe(
+                pd.DataFrame({"Asteroit": view["isim"],
+                              "Çarpma olasılığı": view["olasilik"].map(hs.format_probability),
+                              "Olası yıllar": [f"{a}–{b}" if a != b else f"{a}" for a, b in
+                                               zip(view["ilk_yil"], view["son_yil"])],
+                              "Çap (m)": view["cap_m"].round(0),
+                              "Palermo": view["palermo"], "Torino": view["torino"],
+                              "Son gözlem": view["son_gozlem"]}),
+                hide_index=True, width="stretch", height=400)
+        st.caption("Kaynak: NASA/JPL Center for Near-Earth Object Studies – Sentry (ssd-api.jpl.nasa.gov). "
+                   "Veri günde bir güncellenir.")
 
 # --- Sekme 3: İstatistikler ---
 with tab3:

@@ -589,29 +589,161 @@ def energy_comparison(energy_mt: float, name: str) -> go.Figure:
 # ---------------------------------------------------------------------------
 # 5) RİSK GÖSTERGELERİ
 # ---------------------------------------------------------------------------
-def risk_gauge(score: float, title: str) -> go.Figure:
-    label, color = hs.risk_level(score)
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number", value=score, title=dict(text=f"{title}<br><span style='font-size:0.8em;color:{color}'>{label}</span>"),
-        number=dict(suffix=" / 100"),
-        gauge=dict(
-            axis=dict(range=[0, 100]), bar=dict(color="white", thickness=0.25),
-            steps=[dict(range=[lo, hi], color=c) for (lo, (hi, _, c)) in
-                   zip([0] + [lv[0] for lv in hs.RISK_LEVELS[:-1]], hs.RISK_LEVELS)],
-            threshold=dict(line=dict(color="white", width=4), value=score),
-        ),
-    ))
-    return _dark(fig, 320)
+PART_COLORS = {"cap": "#7F77DD", "mesafe": "#1D9E75", "hiz": "#D85A30", "pha": "#E24B4A"}
+PART_NAMES = {"cap": "Çap", "mesafe": "Yakınlık", "hiz": "Hız", "pha": "NASA PHA etiketi"}
 
 
-def risk_bar(df: pd.DataFrame, top_n: int = 15) -> go.Figure:
+def _parts(df: pd.DataFrame) -> dict:
+    return hs.risk_components(df["cap_ort_m"], df["mesafe_ay"], df["hiz_kms"], df["tehlikeli"])
+
+
+def score_breakdown(df: pd.DataFrame, top_n: int = 15) -> go.Figure:
+    """Dikkat puanını parçalarına ayıran yığılmış yatay çubuklar."""
     top = df.nlargest(top_n, "risk").sort_values("risk")
-    colors = [hs.risk_level(s)[1] for s in top["risk"]]
-    fig = go.Figure(go.Bar(x=top["risk"], y=top["isim"], orientation="h", marker_color=colors,
-                           text=top["risk"].map(lambda s: f"{s:.0f}"), textposition="outside",
-                           hovertext=_hover(top), hoverinfo="text"))
-    fig.update_layout(title=f"En riskli {len(top)} asteroit", xaxis=dict(range=[0, 105], title="Risk puanı"))
-    return _dark(fig, max(400, len(top) * 28))
+    parts = _parts(top)
+    fig = go.Figure()
+    for key, vals in parts.items():
+        fig.add_trace(go.Bar(
+            x=np.asarray(vals), y=top["isim"], orientation="h", name=PART_NAMES[key],
+            marker_color=PART_COLORS[key],
+            hovertemplate="<b>%{y}</b><br>" + PART_NAMES[key] + ": %{x:.0f} puan<extra></extra>"))
+    fig.add_trace(go.Scatter(
+        x=top["risk"] + 2, y=top["isim"], mode="text", text=top["risk"].map(lambda s: f"{s:.0f}"),
+        textposition="middle right", textfont=dict(color="#e8ecf5", size=12), hoverinfo="skip", showlegend=False))
+    fig.update_layout(barmode="stack", title=f"En dikkat çekici {len(top)} asteroit: puan nereden geliyor?",
+                      xaxis=dict(range=[0, 112], title="Dikkat puanı"),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig = _dark(fig, max(420, len(top) * 30 + 120))
+    fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
+    return fig
+
+
+def score_card_html(row) -> str:
+    """Seçilen asteroidin puan kartı: büyük sayı, parça çubuğu ve sade açıklama."""
+    label, color = hs.risk_level(row["risk"])
+    parts = {k: float(v) for k, v in hs.risk_components(
+        row["cap_ort_m"], row["mesafe_ay"], row["hiz_kms"], row["tehlikeli"]).items()}
+    segs = "".join(
+        f"<div title='{PART_NAMES[k]}: {v:.0f}' style='width:{v:.1f}%;background:{PART_COLORS[k]}'></div>"
+        for k, v in parts.items() if v > 0.3)
+    legend = " · ".join(f"<span style='color:{PART_COLORS[k]}'>■</span> {PART_NAMES[k]} {v:.0f}"
+                        for k, v in parts.items())
+    lines = "".join(f"<li style='margin-bottom:4px'>{t}</li>" for t in hs.risk_explanation(
+        row["cap_ort_m"], row["mesafe_ay"], row["hiz_kms"], bool(row["tehlikeli"])))
+    return (
+        f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:16px 18px'>"
+        f"<div style='display:flex;align-items:baseline;gap:12px'>"
+        f"<span style='font-size:2.4em;font-weight:700;color:{color}'>{row['risk']:.0f}</span>"
+        f"<span style='color:#8a94b3'>/ 100</span>"
+        f"<span style='margin-left:auto;color:{color};font-weight:600'>{label} dikkat</span></div>"
+        f"<div style='display:flex;height:16px;border-radius:4px;overflow:hidden;background:#232a47;margin:8px 0 6px'>"
+        f"{segs}</div><div style='color:#aab4d4;font-size:.85em;margin-bottom:12px'>{legend}</div>"
+        f"<ul style='color:#d6dcf0;font-size:.95em;padding-left:18px;margin:0'>{lines}</ul></div>")
+
+
+def hazard_map(df: pd.DataFrame) -> go.Figure:
+    """Büyüklük × yakınlık haritası; NASA'nın PHA sınırları (140 m, 0,05 AU) çizgi olarak."""
+    x_min = max(df["cap_ort_m"].min() / 2, 1)
+    x_max = max(df["cap_ort_m"].max() * 2, 2000)
+    y_min = max(df["mesafe_ay"].min() / 2, 0.01)
+    y_max = max(df["mesafe_ay"].max() * 2, 100)
+    px_, py_ = hs.PHA_DIAMETER_M, hs.PHA_DISTANCE_LD
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=[px_, x_max, x_max, px_, px_], y=[y_min, y_min, py_, py_, y_min], fill="toself",
+                             mode="lines", line=dict(color="rgba(231,76,60,0.8)", width=1.5, dash="dash"),
+                             fillcolor="rgba(231,76,60,0.12)", hoverinfo="skip", showlegend=False))
+    fig.add_trace(go.Scatter(x=[px_, px_], y=[py_, y_max], mode="lines", hoverinfo="skip", showlegend=False,
+                             line=dict(color="rgba(231,76,60,0.45)", width=1, dash="dot")))
+    fig.add_trace(go.Scatter(x=[x_min, px_], y=[py_, py_], mode="lines", hoverinfo="skip", showlegend=False,
+                             line=dict(color="rgba(231,76,60,0.45)", width=1, dash="dot")))
+    for haz, name, color in [(False, "Tehlikesiz", "#8a94b3"), (True, "NASA: potansiyel tehlikeli", "#e74c3c")]:
+        sub = df[df["tehlikeli"] == haz]
+        if sub.empty:
+            continue
+        fig.add_trace(go.Scatter(
+            x=sub["cap_ort_m"], y=sub["mesafe_ay"], mode="markers", name=name,
+            marker=dict(size=_marker_sizes(sub["cap_ort_m"], 8, 22) if len(sub) > 1 else 12, color=color,
+                        line=dict(color="#0e1117", width=1), opacity=0.9),
+            hovertext=[f"<b>{r.isim}</b><br>Çap ~{tr_sayi(r.cap_ort_m)} m<br>Mesafe {tr_sayi(r.mesafe_ay, 1)} LD"
+                       f"<br>Dikkat puanı {r.risk:.0f}" for r in sub.itertuples()], hoverinfo="text"))
+    lx, ly = np.log10(px_), np.log10(py_)
+    fig.add_annotation(x=lx, y=np.log10(y_max), text=f"{px_} m", showarrow=False, yanchor="top", xanchor="left",
+                       font=dict(color="#ff8a80", size=12))
+    fig.add_annotation(x=np.log10(x_min), y=ly, text=f"0,05 AU ≈ {tr_sayi(py_, 1)} LD", showarrow=False,
+                       yanchor="bottom", xanchor="left", font=dict(color="#ff8a80", size=12))
+    fig.add_annotation(x=np.log10(x_max), y=np.log10(y_min), text="<b>büyük ve yakın</b>", showarrow=False,
+                       xanchor="right", yanchor="bottom", font=dict(color="#ff8a80", size=13))
+    fig.update_layout(
+        title="Tehlike haritası: büyüklük × yakınlık",
+        xaxis=dict(type="log", title="Ortalama çap (m) →  daha büyük", range=[np.log10(x_min), np.log10(x_max)],
+                   tickvals=[1, 10, 100, 1000, 10000], ticktext=["1", "10", "100", "1.000", "10.000"]),
+        yaxis=dict(type="log", title="Bu geçişteki mesafe (LD) →  daha uzak", range=[np.log10(y_min), np.log10(y_max)],
+                   tickvals=[0.01, 0.1, 1, 10, 100, 1000], ticktext=["0,01", "0,1", "1", "10", "100", "1.000"]),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig = _dark(fig, 520)
+    fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
+    return fig
+
+
+def torino_scale_html(current_max: int = 0) -> str:
+    """Torino ölçeği şeridi (0-10)."""
+    cells = []
+    for lo, hi, color, name, desc in hs.TORINO_LEVELS:
+        active = lo <= current_max <= hi
+        cells.append(
+            f"<div style='flex:{hi - lo + 1};background:{color};padding:8px 6px;color:#0e1117;"
+            f"{'outline:3px solid #5dade2;outline-offset:-3px;' if active else ''}' title='{desc}'>"
+            f"<div style='font-weight:700'>{lo if lo == hi else f'{lo}–{hi}'}</div>"
+            f"<div style='font-size:.8em'>{name}</div></div>")
+    return ("<div style='display:flex;gap:2px;border-radius:8px;overflow:hidden;text-align:center'>"
+            + "".join(cells) + "</div>")
+
+
+def sentry_cards_html(sdf: pd.DataFrame, n: int = 4) -> str:
+    """Palermo ölçeğine göre en öne çıkan Sentry cisimleri."""
+    cards = []
+    for r in sdf.head(n).itertuples():
+        label, color = hs.palermo_text(r.palermo)
+        years = f"{r.ilk_yil}" if r.ilk_yil == r.son_yil else f"{r.ilk_yil}–{r.son_yil}"
+        cards.append(
+            f"<div style='background:#161c33;border:1px solid #2c3566;border-top:4px solid {color};"
+            f"border-radius:12px;padding:12px 14px'>"
+            f"<div style='font-weight:600;color:#e8ecf5'>☄️ {r.isim}</div>"
+            f"<div style='font-size:1.5em;font-weight:700;color:{color};margin:6px 0 2px'>"
+            f"{hs.format_probability(r.olasilik)}</div>"
+            f"<div style='color:#8a94b3;font-size:.8em;margin-bottom:6px'>toplam çarpma olasılığı · {years}</div>"
+            f"<div style='color:#aab4d4;font-size:.85em;line-height:1.5'>~{tr_sayi(r.cap_m)} m · "
+            f"Palermo {tr_sayi(r.palermo, 2)}<br>{label}</div></div>")
+    return ("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px'>"
+            + "".join(cards) + "</div>")
+
+
+def sentry_scatter(sdf: pd.DataFrame, highlight: set[str] | None = None) -> go.Figure:
+    """Sentry listesi: olası çarpma yılı × olasılık, nokta boyutu = çap, renk = Palermo."""
+    d = sdf.dropna(subset=["olasilik", "ilk_yil"])
+    d = d[d["olasilik"] > 0]
+    fig = go.Figure(go.Scatter(
+        x=d["ilk_yil"], y=d["olasilik"], mode="markers",
+        marker=dict(size=np.clip(np.sqrt(d["cap_m"].fillna(10)) / 1.6, 4, 30), color=d["palermo"],
+                    colorscale=[[0, "#2c3e70"], [0.6, "#5dade2"], [0.85, "#f1c40f"], [1, "#e74c3c"]],
+                    cmin=-8, cmax=0, opacity=0.75, line=dict(width=0),
+                    colorbar=dict(title="Palermo", thickness=12)),
+        hovertext=[f"<b>{r.isim}</b><br>Olasılık {hs.format_probability(r.olasilik)}<br>"
+                   f"İlk olası çarpma {r.ilk_yil}<br>Çap ~{tr_sayi(r.cap_m)} m<br>Palermo {tr_sayi(r.palermo, 2)}"
+                   for r in d.itertuples()], hoverinfo="text", showlegend=False))
+    if highlight:
+        h = d[d["isim"].isin(highlight) | d["des"].isin(highlight)]
+        if not h.empty:
+            fig.add_trace(go.Scatter(x=h["ilk_yil"], y=h["olasilik"], mode="markers+text", text=h["isim"],
+                                     textposition="top center", textfont=dict(color="#2ecc71"),
+                                     marker=dict(size=16, color="rgba(0,0,0,0)", line=dict(color="#2ecc71", width=2)),
+                                     hoverinfo="skip", showlegend=False))
+    fig.update_layout(title=f"NASA Sentry izleme listesi ({tr_sayi(len(d))} cisim)",
+                      xaxis=dict(title="İlk olası çarpma yılı"),
+                      yaxis=dict(type="log", title="Çarpma olasılığı", tickvals=[1e-10, 1e-8, 1e-6, 1e-4, 1e-2],
+                                 ticktext=["1/10 milyar", "1/100 milyon", "1/1 milyon", "1/10.000", "1/100"]))
+    return _dark(fig, 480)
 
 
 # ---------------------------------------------------------------------------
