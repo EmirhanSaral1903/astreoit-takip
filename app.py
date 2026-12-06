@@ -269,46 +269,51 @@ color_map = {True: "#e74c3c", False: "#3498db"}
 
 # --- Sekme 1: Çaplara göre sıralama ---
 with tab1:
-    st.subheader(f"Tahmini çapa göre en büyük {top_n} asteroit")
-    top = fdf.nlargest(top_n, "cap_ort_m").sort_values("cap_ort_m")
-    fig = px.bar(
-        top, x="cap_ort_m", y="isim", orientation="h", color="tehlikeli",
-        color_discrete_map=color_map,
-        error_x=top["cap_max_m"] - top["cap_ort_m"],
-        labels={"cap_ort_m": "Ortalama tahmini çap (m)", "isim": "", "tehlikeli": "Tehlikeli"},
-        hover_data={"cap_min_m": ":.1f", "cap_max_m": ":.1f", "mesafe_ay": ":.2f"},
-    )
-    fig.update_layout(height=max(400, top_n * 28), legend_title_text="Tehlikeli")
-    st.plotly_chart(fig, width="stretch")
-    st.caption("Hata çubukları NASA'nın verdiği minimum–maksimum çap tahmin aralığını gösterir.")
+    st.subheader("Gerçek ölçekte: en büyük asteroitler")
+    st.caption("Daireler ve yapılar aynı ölçekte çizildi. Kırmızı = potansiyel tehlikeli, mavi = tehlikesiz. "
+               "Üzerine gelince NASA'nın çap tahmin aralığı görünür.")
+    st.plotly_chart(gr.size_gallery(fdf, n=min(6, len(fdf))), width="stretch",
+                    config={"displayModeBar": False})
+
+    st.subheader(f"Sıralama: en büyük {min(top_n, len(fdf))} asteroit")
+    st.markdown(gr.size_cards_html(fdf, size_comparison, n=top_n), unsafe_allow_html=True)
+    st.caption("Çaplar asteroidin parlaklığından tahmin edilir; gerçek boyut parantez içindeki aralıkta bir yerdedir. "
+               "Kaç asteroit gösterileceğini kenar çubuğundan değiştirebilirsin.")
 
 # --- Sekme 2: Yaklaşma tarihleri ve mesafeler ---
 with tab2:
-    st.subheader("Dünya'ya yaklaşma tarihleri ve mesafeleri")
-    fig = px.scatter(
-        fdf, x="tarih", y="mesafe_ay", size="cap_ort_m", color="tehlikeli",
-        color_discrete_map=color_map, size_max=45, hover_name="isim",
-        hover_data={"cap_ort_m": ":.0f", "hiz_kms": ":.2f", "mesafe_km": ":,.0f", "tarih": "|%d.%m.%Y"},
-        labels={"tarih": "Yaklaşma tarihi", "mesafe_ay": "Mesafe (Ay mesafesi, LD)",
-                "cap_ort_m": "Çap (m)", "tehlikeli": "Tehlikeli", "hiz_kms": "Hız (km/s)"},
-    )
-    fig.add_hline(y=1, line_dash="dash", line_color="gray", annotation_text="Ay'ın uzaklığı (1 LD)")
-    fig.update_layout(height=550)
-    st.plotly_chart(fig, width="stretch")
-    st.caption("Balon boyutu asteroidin tahmini çapını gösterir. 1 LD ≈ 384.400 km.")
+    n_moon = int((fdf["mesafe_ay"] < 1).sum())
+    n_ten = int((fdf["mesafe_ay"] < 10).sum())
+    nearest = fdf.loc[fdf["mesafe_ay"].idxmin()]
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Ay'dan yakın geçen", n_moon, help="Dünya'ya Ay'dan (384.400 km) daha yakından geçen asteroit sayısı.")
+    k2.metric("10 Ay mesafesi içinde", n_ten)
+    k3.metric("En yakın geçiş", f"{gr.tr_sayi(nearest['mesafe_ay'], 2)} LD",
+              f"{nearest['isim']} · {gr.tr_tarih(nearest['tarih'])}", delta_color="off")
 
-    st.subheader("Hız – Mesafe ilişkisi")
-    fig2 = px.scatter(
-        fdf, x="mesafe_km", y="hiz_kms", color="tehlikeli", size="cap_ort_m",
-        color_discrete_map=color_map, hover_name="isim", log_x=True,
-        labels={"mesafe_km": "Mesafe (km, log)", "hiz_kms": "Göreceli hız (km/s)", "tehlikeli": "Tehlikeli"},
-    )
-    st.plotly_chart(fig2, width="stretch")
+    st.subheader("Ne kadar yakından geçiyorlar?")
+    st.caption("Dünya solda, Ay 1 LD'de. Sağa gittikçe uzaklık 10 kat artar (logaritmik cetvel). "
+               "Nokta boyutu = çap. En yakın 3 asteroidin adı yazılı; diğerleri için üzerine gel.")
+    st.plotly_chart(gr.distance_ruler(fdf), width="stretch", config={"displayModeBar": False})
 
-    st.subheader("🎬 Animasyonlu zaman çizelgesi")
-    st.plotly_chart(gr.timeline_animation(fdf), width="stretch")
-    st.caption("▶ Oynat'a bas: her gün o güne kadar yaklaşan asteroitler birikerek belirir. "
-               "Kırmızı = potansiyel tehlikeli, mavi = tehlikesiz.")
+    st.subheader("Hangi gün, ne kadar yakın?")
+    st.caption("Her nokta bir geçiş: yatayda gün ve saat, dikeyde Dünya'ya mesafe. "
+               "Alttaki kırmızı bant Ay'dan yakın, turuncu bant 10 Ay mesafesi içi.")
+    st.plotly_chart(gr.approach_calendar(fdf), width="stretch", config={"displayModeBar": False})
+    st.caption("1 LD (Ay mesafesi) ≈ 384.400 km.")
+
+    with st.expander("📈 Ek grafikler: hız–mesafe ilişkisi ve animasyon"):
+        fig2 = px.scatter(
+            fdf.assign(durum=fdf["tehlikeli"].map(gr.DURUM)), x="mesafe_km", y="hiz_kms", color="durum",
+            size="cap_ort_m", color_discrete_map={gr.DURUM[k]: v for k, v in gr.HAZARD_COLORS.items()},
+            hover_name="isim", log_x=True,
+            labels={"mesafe_km": "Mesafe (km, logaritmik)", "hiz_kms": "Göreceli hız (km/s)",
+                    "durum": "", "cap_ort_m": "Çap (m)"},
+        )
+        st.plotly_chart(gr._dark(fig2, 420), width="stretch")
+        st.caption("Hızlı geçen cisimler daha fazla enerji taşır; çarpma simülatöründe bunun etkisini görebilirsin.")
+        st.plotly_chart(gr.timeline_animation(fdf), width="stretch")
+        st.caption("▶ Oynat'a bas: her gün o güne kadar yaklaşan asteroitler birikerek belirir.")
 
 # --- Sekme: Radar ---
 with tab_radar:

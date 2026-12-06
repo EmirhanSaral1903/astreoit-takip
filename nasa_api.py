@@ -224,7 +224,7 @@ def size_comparison(diameter_m: float) -> str:
     if 0.85 <= ratio <= 1.15:
         return f"yaklaşık bir **{name}** ({ref} m) büyüklüğünde"
     if ratio > 1:
-        return f"**{name}** ({ref} m) boyunun yaklaşık **{ratio:.1f} katı**"
+        return f"**{name}** ({ref} m) boyunun yaklaşık **{ratio:.1f} katı**".replace(".", ",")
     return f"**{name}** ({ref} m) boyunun yaklaşık **%{ratio * 100:.0f}**'i kadar"
 
 
