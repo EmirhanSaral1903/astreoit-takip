@@ -117,6 +117,30 @@ class CarpmaTest(unittest.TestCase):
         self.assertEqual([r["km"] for r in rows], sorted(r["km"] for r in rows))
 
 
+class IstatistikTest(unittest.TestCase):
+    def setUp(self):
+        self.df = na.parse_feed(na.load_json(SAMPLE))
+
+    def test_boyut_siniflari(self):
+        self.assertEqual(hs.size_class(10), "Otobüs–ev")
+        self.assertEqual(hs.size_class(330), "Burj Khalifa")
+        self.assertEqual(hs.size_class(5000), "1 km ve üzeri")
+
+    def test_rekorlar(self):
+        rec = hs.records(self.df)
+        self.assertEqual(rec["en_buyuk"]["cap_ort_m"], self.df["cap_ort_m"].max())
+        self.assertEqual(rec["gun_sayisi"], 10)
+        self.assertEqual(rec["yogun_gun"][1], 10)
+
+    def test_ozet_cumleleri(self):
+        lines = hs.summary_sentences(self.df)
+        self.assertIn("53 asteroit", lines[0])
+        self.assertTrue(any("potansiyel tehlikeli" in s for s in lines))
+
+    def test_h_den_cap(self):
+        self.assertAlmostEqual(float(na.diameter_from_h(22)), 140, delta=10)
+
+
 class YakinGecisTest(unittest.TestCase):
     # 2015 VH65'in JPL SBDB yörünge elemanları (epok JD 2461200.5). NASA: 10 Kas 2026 00:24'te 9,69 LD.
     VH65 = dict(a=0.8516176264950035, e=0.2283125313439746, i=13.37760020312938, node=227.0800922936557,

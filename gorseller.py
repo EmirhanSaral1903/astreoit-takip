@@ -8,6 +8,7 @@ böylece arayüz kodu kısa ve okunur kalır.
 from __future__ import annotations
 
 import math
+import re
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -982,3 +983,153 @@ def _rgba(hex_color: str, alpha: float) -> str:
     r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
     return f"rgba({r},{g},{b},{alpha})"
 
+
+# ---------------------------------------------------------------------------
+# 9) İSTATİSTİKLER: REKORLAR, DAĞILIMLAR, BÜYÜK RESİM
+# ---------------------------------------------------------------------------
+def records_html(df: pd.DataFrame) -> str:
+    """Rekor kartları (en büyük, en hızlı, en yakın, en yoğun gün)."""
+    rec = hs.records(df)
+
+    def card(icon, title, value, sub, color="#e8ecf5"):
+        return (f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:12px 14px'>"
+                f"<div style='color:#8a94b3;font-size:.85em'>{icon} {title}</div>"
+                f"<div style='font-size:1.5em;font-weight:700;color:{color};margin:2px 0'>{value}</div>"
+                f"<div style='color:#aab4d4;font-size:.85em'>{sub}</div></div>")
+
+    b, f, n = rec["en_buyuk"], rec["en_hizli"], rec["en_yakin"]
+    day, cnt = rec["yogun_gun"]
+    cards = [
+        card("🏔️", "En büyük", f"~{tr_sayi(b['cap_ort_m'])} m", f"☄️ {b['isim']}", "#f39c12"),
+        card("⚡", "En hızlı", f"{tr_sayi(f['hiz_kms'], 1)} km/s", f"☄️ {f['isim']}", "#5dade2"),
+        card("🎯", "En yakın", f"{tr_sayi(n['mesafe_ay'], 1)} LD", f"☄️ {n['isim']} · {tr_tarih(n['tarih'])}", "#2ecc71"),
+        card("📅", "En yoğun gün", f"{tr_tarih(day, True)}", f"{cnt} asteroit geçti", "#bb8fce"),
+    ]
+    return ("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px'>"
+            + "".join(cards) + "</div>")
+
+
+def summary_html(sentences: list[str]) -> str:
+    """Özet cümlelerini (markdown **kalın** destekli) kutu içinde listeler."""
+    items = "".join(
+        "<li style='margin-bottom:6px'>" + re.sub(r"\*\*(.+?)\*\*", r"<b style='color:#e8ecf5'>\1</b>", s) + "</li>"
+        for s in sentences)
+    return ("<div style='background:#161c33;border:1px solid #2c3566;border-left:4px solid #7F77DD;"
+            "border-radius:0 12px 12px 0;padding:14px 18px'><ul style='margin:0;padding-left:18px;"
+            f"color:#c8d0ea;line-height:1.6'>{items}</ul></div>")
+
+
+def daily_counts(df: pd.DataFrame) -> go.Figure:
+    """Günlük geçiş sayısı (tehlikeliler istiflenmiş), Türkçe tarih ve ortalama çizgisi."""
+    days = pd.date_range(df["tarih"].dt.normalize().min(), df["tarih"].dt.normalize().max(), freq="D")
+    fig = go.Figure()
+    for haz in (False, True):
+        sub = df[df["tehlikeli"] == haz]
+        cnt = sub.groupby(sub["tarih"].dt.normalize()).size().reindex(days, fill_value=0)
+        fig.add_trace(go.Bar(x=[tr_tarih(d, True) for d in days], y=cnt.values, name=DURUM[haz],
+                             marker_color=HAZARD_COLORS[haz],
+                             hovertemplate="%{x}<br>%{y} asteroit<extra>" + DURUM[haz] + "</extra>"))
+    avg = len(df) / len(days)
+    fig.add_hline(y=avg, line=dict(color="#f1c40f", dash="dash", width=1.5),
+                  annotation_text=f"ortalama {tr_sayi(avg, 1)}", annotation_position="top left",
+                  annotation_font_color="#f1c40f")
+    fig.update_layout(barmode="stack", title="Her gün kaç asteroit geçti?", yaxis_title="Asteroit sayısı",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig = _dark(fig, 380)
+    fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
+    return fig
+
+
+def size_classes_chart(df: pd.DataFrame) -> go.Figure:
+    """Boyut sınıflarına göre asteroit sayısı (tanıdık yapılarla)."""
+    labels = [c[1] for c in hs.SIZE_CLASSES]
+    descs = {c[1]: c[2] for c in hs.SIZE_CLASSES}
+    cls = df["cap_ort_m"].map(hs.size_class)
+    fig = go.Figure()
+    for haz in (False, True):
+        cnt = cls[df["tehlikeli"] == haz].value_counts().reindex(labels, fill_value=0)
+        fig.add_trace(go.Bar(y=labels, x=cnt.values, orientation="h", name=DURUM[haz],
+                             marker_color=HAZARD_COLORS[haz],
+                             hovertext=[f"<b>{lb}</b><br>{descs[lb]}<br>{v} asteroit" for lb, v in zip(labels, cnt.values)],
+                             hoverinfo="text"))
+    total = cls.value_counts().reindex(labels, fill_value=0)
+    fig.add_trace(go.Scatter(y=labels, x=total.values + max(total.max(), 1) * 0.03, mode="text",
+                             text=[str(v) for v in total.values], textposition="middle right",
+                             textfont=dict(color="#e8ecf5"), hoverinfo="skip", showlegend=False))
+    fig.update_layout(barmode="stack", title="Ne büyüklükteler?",
+                      xaxis=dict(title="Asteroit sayısı", range=[0, max(total.max(), 1) * 1.15]),
+                      yaxis=dict(autorange="reversed"), legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig = _dark(fig, 360)
+    fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
+    return fig
+
+
+def speed_chart(df: pd.DataFrame) -> go.Figure:
+    """Hız dağılımı, tanıdık hızlarla referans çizgileri."""
+    fig = go.Figure()
+    for haz in (False, True):
+        sub = df[df["tehlikeli"] == haz]
+        fig.add_trace(go.Histogram(x=sub["hiz_kms"], xbins=dict(start=0, size=2.5), name=DURUM[haz],
+                                   marker_color=HAZARD_COLORS[haz],
+                                   hovertemplate="%{x} km/s<br>%{y} asteroit<extra></extra>"))
+    top = max(df["hiz_kms"].max(), 31)
+    for i, (v, label) in enumerate(hs.SPEED_REFERENCES):
+        fig.add_vline(x=v, line=dict(color="#f1c40f", dash="dot", width=1.5))
+        fig.add_annotation(x=v, y=1 - i * 0.09, yref="paper", text=f"{label} ({tr_sayi(v, 1)})", showarrow=False,
+                           xanchor="left", font=dict(color="#f1c40f", size=11), bgcolor="rgba(11,15,30,0.75)")
+    fig.update_layout(barmode="stack", title="Ne kadar hızlılar?",
+                      xaxis=dict(title="Dünya'ya göre hız (km/s)", range=[0, top + 2]), yaxis_title="Asteroit sayısı",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig = _dark(fig, 360)
+    fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
+    return fig
+
+
+def cad_monthly(cad: pd.DataFrame, highlight: tuple | None = None) -> go.Figure:
+    """Ay'dan yakın geçişlerin aylık sayısı; seçili veri aralığının ayları vurgulu."""
+    months = cad["tarih"].dt.to_period("M")
+    rng = pd.period_range(months.min(), months.max(), freq="M")
+    cnt = months.value_counts().reindex(rng, fill_value=0)
+    hl = set()
+    if highlight:
+        hl = set(pd.period_range(pd.Timestamp(highlight[0]).to_period("M"),
+                                 pd.Timestamp(highlight[1]).to_period("M"), freq="M"))
+    current = pd.Timestamp.today().to_period("M")
+    colors = ["#3fa7ff" if p in hl else "#2c4a7a" for p in rng]
+    labels = [f"{AYLAR[p.month - 1]} {str(p.year)[2:]}" + (" (sürüyor)" if p == current else "") for p in rng]
+    fig = go.Figure(go.Bar(x=labels, y=cnt.values, marker_color=colors, text=cnt.values, textposition="outside",
+                           marker_pattern_shape=["/" if p == current else "" for p in rng],
+                           hovertemplate="%{x}: %{y} geçiş<extra></extra>"))
+    full = cnt[[p != current for p in rng]]
+    avg = full.mean() if len(full) else cnt.mean()
+    fig.add_hline(y=avg, line=dict(color="#f1c40f", dash="dash", width=1.5),
+                  annotation_text=f"aylık ortalama {tr_sayi(avg, 1)}", annotation_position="top left",
+                  annotation_font_color="#f1c40f")
+    fig.update_layout(title="Her ay kaç cisim Ay'dan yakın geçti?",
+                      yaxis=dict(title="Geçiş sayısı", range=[0, cnt.max() * 1.25]))
+    return _dark(fig, 360)
+
+
+def cad_list_html(cad: pd.DataFrame, n: int = 5, by: str = "mesafe_ay") -> str:
+    """Yakın geçiş listesi (by='mesafe_ay' -> en yakınlar, by='tarih' -> tarih sırası)."""
+    rows_df = cad.nsmallest(n, "mesafe_ay") if by == "mesafe_ay" else cad.sort_values("tarih").head(n)
+    rows = []
+    for i, r in enumerate(rows_df.itertuples(), 1):
+        km = r.mesafe_ay * hs.LD_KM
+        if r.mesafe_ay < hs.GEO_ORBIT_LD:
+            note = " · <span style='color:#f5b041'>uydu yörüngesinin içinden</span>"
+        elif r.mesafe_ay < 1:
+            note = " · <span style='color:#f5b041'>Ay'dan yakın</span>"
+        else:
+            note = ""
+        rows.append(
+            "<div style='display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #232a47'>"
+            "<div style='width:26px;height:26px;border-radius:50%;background:#232a47;color:#aab4d4;display:flex;"
+            f"align-items:center;justify-content:center;font-size:.85em;flex:none'>{i}</div>"
+            f"<div style='flex:1'><div style='color:#e8ecf5;font-weight:600'>☄️ {r.isim}</div>"
+            f"<div style='color:#8a94b3;font-size:.85em'>{r.tarih.day} {AYLAR[r.tarih.month - 1]} {r.tarih.year} · "
+            f"~{tr_sayi(r.cap_m)} m · {tr_sayi(r.hiz_kms, 1)} km/s{note}</div></div>"
+            f"<div style='text-align:right'><div style='color:#2ecc71;font-weight:700'>{tr_sayi(km)} km</div>"
+            f"<div style='color:#8a94b3;font-size:.8em'>{tr_sayi(r.mesafe_ay, 3)} LD</div></div></div>")
+    return ("<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:6px 16px'>"
+            + "".join(rows) + "</div>")

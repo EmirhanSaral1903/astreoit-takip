@@ -337,3 +337,45 @@ def fetch_sentry(timeout: int = 30) -> pd.DataFrame:
     est = 1329 / (0.14 ** 0.5) * 10 ** (-df["H"].astype(float) / 5) * 1000
     df["cap_m"] = df["cap_m"].fillna(est)
     return df.sort_values("palermo", ascending=False).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# 8) JPL CAD - YAKIN GEÇİŞ VERİTABANI (anahtarsız)
+# ---------------------------------------------------------------------------
+CAD_URL = "https://ssd-api.jpl.nasa.gov/cad.api"
+LD_AU = 384_400.0 / 149_597_870.7
+
+
+def diameter_from_h(h, albedo: float = 0.14):
+    """Mutlak parlaklıktan (H) yaklaşık çap (m). Albedo bilinmediğinden ±%50 belirsizdir."""
+    return 1329 / albedo**0.5 * 10 ** (-pd.to_numeric(h, errors="coerce") / 5) * 1000
+
+
+def fetch_cad(start: date, end: date, dist_max_ld: float = 1.0, timeout: int = 30) -> pd.DataFrame:
+    """
+    NASA/JPL yakın geçiş veritabanından [start, end] arasında Dünya'ya dist_max_ld Ay mesafesinden
+    yakın geçen tüm cisimleri döndürür (geçmiş ve gelecek tarihler için çalışır).
+    """
+    params = {"date-min": start.isoformat(), "date-max": end.isoformat(), "dist-max": f"{dist_max_ld}LD",
+              "diameter": "true", "fullname": "true", "sort": "date"}
+    try:
+        response = requests.get(CAD_URL, params=params, timeout=timeout)
+    except requests.RequestException as exc:
+        raise NasaApiError(f"JPL yakın geçiş servisine bağlanılamadı: {exc}") from exc
+    if not response.ok:
+        raise NasaApiError(f"JPL yakın geçiş servisi hatası: HTTP {response.status_code}")
+    data = response.json()
+    cols = ["isim", "tarih", "mesafe_ay", "hiz_kms", "H", "cap_m"]
+    if not data.get("data"):
+        return pd.DataFrame(columns=cols)
+    raw = pd.DataFrame(data["data"], columns=data["fields"])
+    df = pd.DataFrame({
+        "isim": [_clean_name(n or d) for n, d in zip(raw["fullname"], raw["des"])],
+        "tarih": pd.to_datetime(raw["cd"], format="%Y-%b-%d %H:%M"),
+        "mesafe_ay": pd.to_numeric(raw["dist"]) / LD_AU,
+        "hiz_kms": pd.to_numeric(raw["v_rel"]),
+        "H": pd.to_numeric(raw["h"], errors="coerce"),
+    })
+    measured = pd.to_numeric(raw["diameter"], errors="coerce") * 1000
+    df["cap_m"] = measured.fillna(diameter_from_h(df["H"]))
+    return df[cols]

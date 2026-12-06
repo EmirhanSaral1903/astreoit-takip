@@ -54,6 +54,7 @@ from nasa_api import (
     SIZE_REFERENCES,
     NasaApiError,
     fetch_apod,
+    fetch_cad,
     fetch_feed,
     fetch_neo,
     fetch_sbdb,
@@ -87,6 +88,12 @@ def get_neo(neo_id: str, api_key: str) -> dict:
 def get_sbdb(neo_id: str) -> dict:
     """JPL SBDB yörünge elemanları - anahtarsız, 1 gün önbellek."""
     return fetch_sbdb(neo_id)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def get_cad(start: date, end: date, dist_max_ld: float):
+    """NASA/JPL yakın geçiş veritabanı - anahtarsız, 6 saat önbellek."""
+    return fetch_cad(start, end, dist_max_ld)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -280,7 +287,6 @@ m5.metric("En hızlı", f"{fastest['hiz_kms']:.1f} km/s", fastest["isim"])
     "💥 Çarpma Simülatörü", "⚠️ Risk Analizi", "📊 İstatistikler", "📋 Veri Tablosu",
 ])
 
-color_map = {True: "#e74c3c", False: "#3498db"}
 
 # --- Sekme 1: Çaplara göre sıralama ---
 with tab1:
@@ -592,25 +598,76 @@ with tab_risk:
 
 # --- Sekme 3: İstatistikler ---
 with tab3:
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("Günlük asteroit sayısı")
-        daily = fdf.groupby([fdf["tarih"].dt.date, "tehlikeli"]).size().reset_index(name="adet")
-        fig = px.bar(daily, x="tarih", y="adet", color="tehlikeli", color_discrete_map=color_map,
-                     labels={"tarih": "Tarih", "adet": "Asteroit sayısı", "tehlikeli": "Tehlikeli"})
-        st.plotly_chart(fig, width="stretch")
-    with c2:
-        st.subheader("Tehlike oranı")
-        pie = fdf["tehlikeli"].map({True: "Potansiyel tehlikeli", False: "Tehlikesiz"}).value_counts()
-        fig = px.pie(values=pie.values, names=pie.index, hole=0.45,
-                     color=pie.index,
-                     color_discrete_map={"Potansiyel tehlikeli": "#e74c3c", "Tehlikesiz": "#3498db"})
-        st.plotly_chart(fig, width="stretch")
+    st.subheader("📊 İstatistikler")
 
-    st.subheader("Çap dağılımı")
-    fig = px.histogram(fdf, x="cap_ort_m", nbins=30, color="tehlikeli", color_discrete_map=color_map,
-                       labels={"cap_ort_m": "Ortalama çap (m)", "tehlikeli": "Tehlikeli"})
-    st.plotly_chart(fig, width="stretch")
+    # --- A) Dönemin özeti ---
+    st.markdown("#### 🏆 Bu dönemin özeti")
+    st.markdown(gr.records_html(fdf), unsafe_allow_html=True)
+    st.write("")
+    st.markdown(gr.summary_html(hs.summary_sentences(fdf, size_comparison)), unsafe_allow_html=True)
+
+    # --- B) Dağılımlar ---
+    st.markdown("#### 📊 Dağılımlar")
+    st.plotly_chart(gr.daily_counts(fdf), width="stretch", config={"displayModeBar": False})
+    d1, d2 = st.columns(2)
+    with d1:
+        st.plotly_chart(gr.size_classes_chart(fdf), width="stretch", config={"displayModeBar": False})
+        st.caption("Sınıfın üzerine gelince o büyüklükte bir cismin çarpması hâlinde neler olabileceğini görürsün.")
+    with d2:
+        st.plotly_chart(gr.speed_chart(fdf), width="stretch", config={"displayModeBar": False})
+        st.caption("Hızlar Dünya'ya göre ölçülür. Çarpan bir cisim atmosfere en az 11,2 km/s ile girer, çünkü "
+                   "Dünya'nın çekimi onu bu hıza kadar ivmelendirir.")
+
+    # --- C) Büyük resim: NASA/JPL yakın geçiş veritabanı ---
+    st.markdown("#### 🌍 Büyük resim: son 12 ayda Ay'dan yakın geçenler")
+    today = date.today()
+    try:
+        cad_year = get_cad(date(today.year - 1, today.month, 1), today, 1.0)
+        cad_next = get_cad(today, today + timedelta(days=30), 10.0)
+    except NasaApiError as exc:
+        st.warning(f"NASA/JPL yakın geçiş verisi şu an alınamadı: {exc}")
+        cad_year = cad_next = None
+    if cad_year is not None and not cad_year.empty:
+        last12 = cad_year[cad_year["tarih"] >= pd.Timestamp(today - timedelta(days=365))]
+        closest = last12.loc[last12["mesafe_ay"].idxmin()]
+        n_geo = int((last12["mesafe_ay"] < hs.GEO_ORBIT_LD).sum())
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Ay'dan yakın geçiş (12 ay)", gr.tr_sayi(len(last12)),
+                  f"ayda ~{gr.tr_sayi(len(last12) / 12)}", delta_color="off")
+        c2.metric("Yılın en yakını", f"{gr.tr_sayi(closest['mesafe_ay'] * hs.LD_KM)} km",
+                  f"{closest['isim']} · {gr.tr_tarih(closest['tarih'])}", delta_color="off",
+                  help="Dünya'nın merkezinden ölçülen uzaklık; Dünya'nın yarıçapı ~6.371 km.")
+        c3.metric("Uydu yörüngesinin içinden geçen", n_geo,
+                  help="Yerdurağan iletişim uydularının yörüngesi (Dünya merkezinden ~42.164 km) içinden geçenler.")
+
+        st.plotly_chart(gr.cad_monthly(cad_year, (fdf["tarih"].min(), fdf["tarih"].max())), width="stretch",
+                        config={"displayModeBar": False})
+        in_range = cad_year[(cad_year["tarih"] >= fdf["tarih"].min().normalize())
+                            & (cad_year["tarih"] < fdf["tarih"].max().normalize() + pd.Timedelta(days=1))]
+        n_days = max((fdf["tarih"].max().normalize() - fdf["tarih"].min().normalize()).days + 1, 1)
+        if len(in_range) or fdf["tarih"].min() >= pd.Timestamp(today - timedelta(days=365)):
+            st.caption(
+                f"Açık mavi sütunlar senin seçtiğin dönemi içeren aylar. Bu dönemde ({n_days} gün) NASA kayıtlarına göre "
+                f"**{len(in_range)}** cisim Ay'dan yakın geçti; yıllık ortalamaya göre beklenen "
+                f"~{gr.tr_sayi(len(last12) / 365 * n_days, 1)}."
+                + (f" Yüklediğin listede ise {int((fdf['mesafe_ay'] < 1).sum())} tane var: bu kadar küçük cisimler "
+                   "çoğunlukla geçişe çok yakın ya da geçişten sonra keşfedildiği için veri indirildiğinde "
+                   "listede olmayabilirler." if int((fdf["mesafe_ay"] < 1).sum()) < len(in_range) else ""))
+
+        l1, l2 = st.columns(2)
+        with l1:
+            st.markdown("**Yılın en yakın 5 geçişi**")
+            st.markdown(gr.cad_list_html(last12, 5, "mesafe_ay"), unsafe_allow_html=True)
+        with l2:
+            st.markdown("**Önümüzdeki 30 gün** (10 Ay mesafesi içinde)")
+            if cad_next is not None and not cad_next.empty:
+                st.markdown(gr.cad_list_html(cad_next, 6, "tarih"), unsafe_allow_html=True)
+            else:
+                st.info("Önümüzdeki 30 günde 10 Ay mesafesinden yakın geçecek bilinen bir cisim yok.")
+        st.caption(
+            "Ay'dan yakın geçenlerin çoğu birkaç metre ile birkaç on metre arasındadır ve genellikle geçişten "
+            "yalnızca günler önce, bazen sonra keşfedilir; bu yüzden 'önümüzdeki 30 gün' listesi zamanla dolar. "
+            "Çaplar parlaklıktan tahmin edilmiştir. Kaynak: NASA/JPL CNEOS yakın geçiş veritabanı (ssd-api.jpl.nasa.gov).")
 
 # --- Sekme 4: Tablo + detay ---
 with tab4:

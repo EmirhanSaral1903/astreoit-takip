@@ -750,3 +750,72 @@ def sentry_name_keys(name: str) -> set[str]:
         head, _, rest = name.partition("(")
         keys |= {head.strip(), rest.rstrip(")").strip()}
     return {k for k in keys if k}
+
+
+# ===========================================================================
+# 5) İSTATİSTİKLER: ÖZET, REKORLAR, SINIFLAR
+# ===========================================================================
+SIZE_CLASSES = [  # (üst sınır m, etiket, açıklama)
+    (30, "Otobüs–ev", "30 m'den küçük: çoğu atmosferde yanar ya da havada patlar"),
+    (100, "Futbol sahası", "30–100 m: şehir ölçeğinde hasar verebilir"),
+    (330, "Eyfel Kulesi", "100–330 m: bölgesel felaket"),
+    (1000, "Burj Khalifa", "330 m–1 km: ülke ölçeğinde felaket"),
+    (float("inf"), "1 km ve üzeri", "Küresel etki: iklimi değiştirebilir"),
+]
+
+SPEED_REFERENCES = [  # (km/s, etiket)
+    (7.7, "Uluslararası Uzay İstasyonu"),
+    (11.2, "Dünya'dan kaçış hızı"),
+    (29.8, "Dünya'nın Güneş etrafındaki hızı"),
+]
+
+GEO_ORBIT_LD = 42_164 / LD_KM  # yerdurağan uydu yörüngesi (Dünya merkezinden)
+
+
+def size_class(diameter_m: float) -> str:
+    for limit, label, _ in SIZE_CLASSES:
+        if diameter_m < limit:
+            return label
+    return SIZE_CLASSES[-1][1]
+
+
+def records(df) -> dict:
+    """Seçili veri kümesinin rekorları (satırlar)."""
+    daily = df.groupby(df["tarih"].dt.date).size()
+    return {
+        "en_buyuk": df.loc[df["cap_ort_m"].idxmax()],
+        "en_kucuk": df.loc[df["cap_ort_m"].idxmin()],
+        "en_hizli": df.loc[df["hiz_kms"].idxmax()],
+        "en_yakin": df.loc[df["mesafe_ay"].idxmin()],
+        "yogun_gun": (daily.idxmax(), int(daily.max())),
+        "gun_sayisi": int((df["tarih"].dt.date.max() - df["tarih"].dt.date.min()).days) + 1,
+    }
+
+
+def summary_sentences(df, size_phrase=None) -> list[str]:
+    """Veriden otomatik Türkçe özet cümleleri üretir. size_phrase: çap -> 'yaklaşık bir X' (isteğe bağlı)."""
+    n = len(df)
+    if n == 0:
+        return []
+    rec = records(df)
+    days = rec["gun_sayisi"]
+    out = [f"{days} günde **{n} asteroit** Dünya'nın yanından geçti; günde ortalama **{_tr(n / days, 1)}**."]
+    k = int(df["tehlikeli"].sum())
+    if k:
+        out.append(f"Bunların **{k} tanesi** potansiyel tehlikeli sınıfında: yaklaşık her **{_tr(n / k)}** "
+                   "asteroitten 1'i.")
+    else:
+        out.append("Hiçbiri potansiyel tehlikeli sınıfında değil.")
+    med = float(df["cap_ort_m"].median())
+    tail = f": {size_phrase(med)}" if size_phrase else ""
+    out.append(f"Tipik (ortanca) asteroit **~{_tr(med)} m**{tail}.")
+    v = float(df["hiz_kms"].mean())
+    out.append(f"Ortalama hızları **{_tr(v, 1)} km/s**: İstanbul–Ankara arasını (~350 km) "
+               f"**{_tr(350 / v)} saniyede** geçerler; bir tüfek mermisinden ~{_tr(v)} kat hızlı.")
+    near = rec["en_yakin"]
+    out.append(f"En yakın geçiş **{near['isim']}**: {_tr(near['mesafe_ay'], 1)} Ay mesafesi "
+               f"({_tr(near['mesafe_ay'] * LD_KM)} km).")
+    n_moon = int((df["mesafe_ay"] < 1).sum())
+    out.append(f"Ay'dan yakın geçen: **{n_moon}**." if n_moon else
+               "Bu listede Ay'dan daha yakın geçen yok.")
+    return out
