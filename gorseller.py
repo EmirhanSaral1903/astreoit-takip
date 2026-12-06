@@ -7,6 +7,7 @@ böylece arayüz kodu kısa ve okunur kalır.
 
 from __future__ import annotations
 
+import math
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -430,31 +431,144 @@ def flyby_geocentric(track: dict, name: str, hazardous: bool, mark_every_days: i
 # ---------------------------------------------------------------------------
 # 4) ÇARPMA SİMÜLATÖRÜ
 # ---------------------------------------------------------------------------
-def impact_map(lat: float, lon: float, effects: dict, city: str) -> go.Figure:
-    """Seçilen şehrin üzerine hasar halkalarını çizer (büyükten küçüğe)."""
+def impact_map(lat: float, lon: float, model: dict, city: str, affected: list[dict] | None = None,
+               observer: tuple[str, float, float] | None = None, n_frames: int = 24) -> go.Figure:
+    """
+    Hasar halkaları, krater, etkilenen şehirler ve (▶ ile) genişleyen şok dalgası cephesi.
+    affected: hesaplamalar.affected_cities çıktısı; observer: (isim, enlem, boylam).
+    """
     fig = go.Figure()
-    for ring in effects["yaricaplar"]:
+    for ring in model["yaricaplar"]:
         la, lo = hs.circle_coords(lat, lon, ring["km"])
         fig.add_trace(go.Scattermap(
-            lat=la, lon=lo, mode="lines", fill="toself", name=f"{ring['isim']}: {ring['km']:,.1f} km",
-            line=dict(color=ring["renk"], width=2), fillcolor=_rgba(ring["renk"], 0.18),
-            hovertext=f"{ring['isim']} – {ring['km']:,.1f} km<br>{ring['aciklama']}", hoverinfo="text",
-        ))
-    if effects["krater_m"] > 0:
-        la, lo = hs.circle_coords(lat, lon, effects["krater_m"] / 2000)
-        fig.add_trace(go.Scattermap(lat=la, lon=lo, mode="lines", fill="toself",
-                                    name=f"Krater: {effects['krater_m'] / 1000:,.2f} km",
-                                    line=dict(color="#6e2c00", width=2), fillcolor="rgba(110,44,0,0.7)"))
+            lat=la, lon=lo, mode="lines", fill="toself", line=dict(color=ring["renk"], width=2),
+            fillcolor=_rgba(ring["renk"], 0.14), hoverinfo="text",
+            hovertext=f"{ring['isim']} – {tr_sayi(ring['km'], 1)} km<br>{ring['aciklama']}"))
+    if model["krater_m"] > 0:
+        la, lo = hs.circle_coords(lat, lon, model["krater_m"] / 2000)
+        fig.add_trace(go.Scattermap(lat=la, lon=lo, mode="lines", fill="toself", hoverinfo="text",
+                                    hovertext=f"Krater: {tr_sayi(model['krater_m'] / 1000, 2)} km",
+                                    line=dict(color="#6e2c00", width=2), fillcolor="rgba(110,44,0,0.75)"))
+    if affected:
+        others = [a for a in affected if a["km"] > 1]
+        fig.add_trace(go.Scattermap(
+            lat=[a["lat"] for a in others], lon=[a["lon"] for a in others], mode="markers+text",
+            text=[a["sehir"] for a in others], textposition="top right", textfont=dict(size=11, color="#e8ecf5"),
+            marker=dict(size=9, color=[a["renk"] for a in others]), hoverinfo="text",
+            hovertext=[f"<b>{a['sehir']}</b> · {tr_sayi(a['km'])} km<br>{a['etki']}<br>"
+                       f"Şok dalgası: {hs.format_duration(a['sok_varis'])}" for a in others]))
+    if observer:
+        fig.add_trace(go.Scattermap(lat=[observer[1]], lon=[observer[2]], mode="markers+text",
+                                    text=[f"📍 Sen: {observer[0]}"], textposition="bottom right",
+                                    textfont=dict(size=13, color="#2ecc71"), hoverinfo="skip",
+                                    marker=dict(size=16, color="#2ecc71")))
     fig.add_trace(go.Scattermap(lat=[lat], lon=[lon], mode="markers+text", text=[f"💥 {city}"],
-                                textposition="top right", marker=dict(size=12, color="#ff0000"), name="Çarpma noktası"))
+                                textposition="top left", textfont=dict(size=13, color="#ff6b6b"),
+                                marker=dict(size=14, color="#ff0000"), hoverinfo="skip"))
 
-    biggest = max(r["km"] for r in effects["yaricaplar"])
-    zoom = float(np.clip(9.5 - np.log2(max(biggest, 0.5)), 1, 13))
+    # Şok dalgası cephesi (animasyon): yarıçap = ses hızı × süre (havada patlamada eğik mesafe düzeltmesi)
+    biggest = max([r["km"] for r in model["yaricaplar"]] + [model["krater_m"] / 2000, 1.0])
+    h_km = model["_burst_m"] / 1000
+    t_end = math.hypot(biggest, h_km) / hs.SOUND_SPEED_KMS
+
+    def front(t):
+        r = math.sqrt(max((hs.SOUND_SPEED_KMS * t) ** 2 - h_km**2, 0.0))
+        la, lo = hs.circle_coords(lat, lon, max(r, 0.01))
+        return go.Scattermap(lat=la, lon=lo, mode="lines", line=dict(color="#ffffff", width=3), hoverinfo="skip")
+
+    fig.add_trace(front(0))
+    front_idx = len(fig.data) - 1
+    times = np.linspace(0, t_end, n_frames)
+    fig.frames = [go.Frame(data=[front(t)], traces=[front_idx], name=str(i),
+                           layout=dict(title_text=f"Şok dalgası cephesi: çarpmadan {hs.format_duration(t)} sonra"))
+                  for i, t in enumerate(times)]
+
+    zoom = float(np.clip(9.3 - np.log2(max(min(biggest, 4000), 0.5)), 1, 13))
+    play = dict(frame=dict(duration=250, redraw=True), fromcurrent=True, transition=dict(duration=0), mode="immediate")
     fig.update_layout(
         map=dict(style="carto-darkmatter", center=dict(lat=lat, lon=lon), zoom=zoom),
-        legend=dict(bgcolor="rgba(11,15,30,0.8)", x=0.01, y=0.99),
+        showlegend=False, title=dict(text="▶ ile şok dalgasının yayılışını izle", x=0.01, y=0.98, font=dict(size=13)),
+        updatemenus=[dict(type="buttons", direction="left", x=0.99, xanchor="right", y=0.99, yanchor="top",
+                          showactive=False, bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"),
+                          buttons=[dict(label="▶ Oynat", method="animate",
+                                        args=[[str(i) for i in range(n_frames)], play]),
+                                   dict(label="⏸", method="animate",
+                                        args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])],
     )
-    return _dark(fig, 600)
+    fig = _dark(fig, 620)
+    fig.update_layout(margin=dict(l=0, r=0, t=40, b=0))
+    return fig
+
+
+def impact_cards_html(model: dict) -> str:
+    """Tam fizik modeli sonuç kartları (HTML ızgara)."""
+    m = model
+
+    def card(icon, title, value, sub, color="#e8ecf5"):
+        return (f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:14px 16px'>"
+                f"<div style='color:#8a94b3;font-size:.85em'>{icon} {title}</div>"
+                f"<div style='font-size:1.45em;font-weight:700;color:{color};margin:4px 0'>{value}</div>"
+                f"<div style='color:#aab4d4;font-size:.85em;line-height:1.4'>{sub}</div></div>")
+
+    if m["havada_patlama"]:
+        entry = card("🌠", "Atmosfere giriş", f"Havada patlama · {tr_sayi(m['patlama_yuksekligi_km'], 1)} km",
+                     f"{tr_sayi(m['parcalanma_yuksekligi_km'], 1)} km'de parçalanmaya başlar; yere ulaşmaz, krater açmaz.",
+                     "#f5b041")
+    elif m["parcalanma_yuksekligi_km"] is not None:
+        entry = card("🌠", "Atmosfere giriş", f"Yere ulaşır · {tr_sayi(m['yere_hiz_kms'], 1)} km/s",
+                     f"{tr_sayi(m['parcalanma_yuksekligi_km'], 1)} km'de çatlamaya başlar ama dağılmadan iner; "
+                     f"enerjinin %{tr_sayi(m['yere_enerji_orani'] * 100)} kadarı yere ulaşır.")
+    else:
+        entry = card("🌠", "Atmosfere giriş", f"Parçalanmadan iner · {tr_sayi(m['yere_hiz_kms'], 1)} km/s",
+                     "Atmosfer bu cismi parçalayacak kadar güçlü değil.")
+    energy = card("⚡", "Enerji", hs.format_energy(m["enerji_mt"]), hs.compare_energy(m["enerji_mt"]), "#f39c12")
+    if m["krater_m"] > 0:
+        crater = card("🕳️", "Krater" + (" (deniz tabanında)" if m["deniz"] else ""),
+                      f"{tr_sayi(m['krater_m'] / 1000, 2)} km çap",
+                      f"Derinlik ~{tr_sayi(m['krater_derinlik_m'])} m · {hs.compare_crater(m['krater_m'] / 1000)}")
+    else:
+        crater = card("🕳️", "Krater", "Oluşmaz",
+                      "Cisim havada patlıyor." if m["havada_patlama"] else "Su, cismi deniz tabanına ulaşmadan durduruyor.")
+    if m["deprem_M"] is not None:
+        quake = card("📈", "Deprem", f"{tr_sayi(m['deprem_M'], 1)} büyüklüğünde", hs.compare_quake(m["deprem_M"]), "#bb8fce")
+    else:
+        quake = card("📈", "Deprem", "Oluşmaz", "Enerji havada açığa çıkıyor.")
+    if m["ates_topu_km"] > 0:
+        burn = next((r["km"] for r in m["yaricaplar"] if r["isim"] == "3. derece yanık"), m["ates_topu_km"])
+        fire = card("🔥", "Ateş topu", f"{tr_sayi(m['ates_topu_km'], 1)} km yarıçap",
+                    f"3. derece yanıklar {tr_sayi(burn)} km'ye kadar (açıktaysan).", "#ff6b6b")
+    else:
+        fire = card("🔥", "Ateş topu", "Oluşmaz",
+                    "Havada patlamada ısı kısa sürer." if m["havada_patlama"] else "Çarpma hızı 15 km/s'nin altında.")
+    if m["deniz"]:
+        e100, e1000 = hs.effects_at(m, 100), hs.effects_at(m, 1000)
+        last = card("🌊", "Tsunami", f"Kıyı dalgası {tr_sayi(m['kiyi_dalgasi_m'])} m",
+                    f"100 km'de ~{tr_sayi(e100['tsunami_m'], 1)} m · 1.000 km'de ~{tr_sayi(e1000['tsunami_m'], 1)} m "
+                    "(açık denizde; kıyıda daha da yükselebilir).", "#48c9b0")
+    else:
+        widest = m["yaricaplar"][0] if m["yaricaplar"] else None
+        last = card("💨", "Şok dalgası", f"{tr_sayi(widest['km'])} km" if widest else "Zayıf",
+                    f"{widest['aciklama']} — bu mesafeye kadar." if widest else "Hissedilir hasar yok.", "#5dade2")
+    return ("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px'>"
+            + entry + energy + crater + quake + fire + last + "</div>")
+
+
+def observer_timeline_html(events: list[dict], name: str, km: float) -> str:
+    """'Ben buradayım' zaman çizelgesi (HTML)."""
+    rows = []
+    for ev in events:
+        rows.append(
+            f"<div style='display:flex;gap:14px;align-items:flex-start;margin:0 0 14px'>"
+            f"<div style='min-width:86px;text-align:right;color:#8a94b3;font-size:.9em;padding-top:2px'>"
+            f"{hs.format_duration(ev['t'])}</div>"
+            f"<div style='width:14px;height:14px;border-radius:50%;background:{ev['renk']};margin-top:4px;"
+            f"box-shadow:0 0 0 4px {_rgba(ev['renk'], 0.25)};flex:none'></div>"
+            f"<div><div style='font-weight:600;color:#e8ecf5'>{ev['baslik']}</div>"
+            f"<div style='color:#aab4d4;font-size:.92em'>{ev['aciklama']}</div></div></div>")
+    head = (f"<div style='color:#aab4d4;margin-bottom:12px'>📍 <b style='color:#2ecc71'>{name}</b> · "
+            f"çarpma noktasına {tr_sayi(km)} km</div>")
+    return (f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:16px 18px'>"
+            f"{head}{''.join(rows)}</div>")
 
 
 def energy_comparison(energy_mt: float, name: str) -> go.Figure:
@@ -464,9 +578,12 @@ def energy_comparison(energy_mt: float, name: str) -> go.Figure:
     df = pd.DataFrame({"olay": list(items), "mt": list(items.values())}).sort_values("mt")
     colors = ["#f39c12" if o.startswith("☄️") else "#5d6d7e" for o in df["olay"]]
     fig = go.Figure(go.Bar(x=df["mt"], y=df["olay"], orientation="h", marker_color=colors,
-                           text=[hs.format_energy(v) for v in df["mt"]], textposition="outside"))
-    fig.update_layout(title="Enerji kıyaslaması (logaritmik ölçek)", xaxis=dict(type="log", title="Megaton TNT"))
-    return _dark(fig, 420)
+                           text=[hs.format_energy(v) for v in df["mt"]], textposition="outside",
+                           hoverinfo="skip"))
+    fig.update_layout(title="Enerji kıyaslaması (logaritmik ölçek)",
+                      xaxis=dict(type="log", title="Megaton TNT", range=[np.log10(df["mt"].min()) - 0.5,
+                                                                         np.log10(df["mt"].max()) + 1.5]))
+    return _dark(fig, 400)
 
 
 # ---------------------------------------------------------------------------

@@ -49,6 +49,7 @@ import streamlit as st
 
 import gorseller as gr
 import hesaplamalar as hs
+from sehirler import SEHIRLER
 from nasa_api import (
     SIZE_REFERENCES,
     NasaApiError,
@@ -406,56 +407,88 @@ with tab_3d:
 with tab_impact:
     st.subheader("💥 Bu asteroit Dünya'ya çarpsaydı ne olurdu?")
     st.caption("Tamamen varsayımsal bir senaryodur; listedeki asteroitlerin hiçbiri bu tarihlerde çarpmayacak.")
-    s1, s2, s3 = st.columns(3)
-    with s1:
-        imp_name = st.selectbox("Asteroit", fdf["isim"].unique(), key="impact_ast")
-        imp_row = fdf[fdf["isim"] == imp_name].iloc[0]
-        custom = st.checkbox("Çapı ve hızı kendim ayarlayacağım")
-    with s2:
-        if custom:
-            imp_d = st.slider("Çap (m)", 1, 15000, int(max(imp_row["cap_ort_m"], 1)))
-            imp_v = st.slider("Hız (km/s)", 11.0, 72.0, float(max(imp_row["hiz_kms"], 11.0)))
-        else:
-            imp_d, imp_v = float(imp_row["cap_ort_m"]), float(imp_row["hiz_kms"])
-            st.metric("Çap", f"{imp_d:,.0f} m")
-            st.metric("Hız", f"{imp_v:.1f} km/s")
-        density_name = st.selectbox("Bileşim", list(hs.DENSITIES))
-    with s3:
-        city = st.selectbox("Çarpma noktası", list(hs.CITIES))
-        target = st.radio("Zemin", list(hs.TARGET_DENSITY), horizontal=True)
-        angle = st.slider("Çarpma açısı (°)", 15, 90, 45)
 
-    eff = hs.impact_effects(imp_d, imp_v, hs.DENSITIES[density_name], hs.TARGET_DENSITY[target], angle)
-    e1, e2, e3, e4 = st.columns(4)
-    e1.metric("Kütle", f"{eff['kutle_kg'] / 1e9:,.2f} milyon ton")
-    e2.metric("Enerji", hs.format_energy(eff["enerji_mt"]))
-    e3.metric("Hiroşima bombası", f"{eff['hirosima_kati']:,.0f} katı")
-    e4.metric("Krater çapı", "Krater yok (havada patlar)" if eff["havada_patlama"]
-              else f"{eff['krater_m'] / 1000:,.2f} km")
-    if eff["havada_patlama"]:
-        st.warning("Bu boyuttaki bir cisim büyük olasılıkla atmosferde parçalanıp **havada patlar** "
-                   "(Çelyabinsk 2013 ve Tunguska 1908 gibi). Şok dalgası yine de geniş alanda hasar yapar.")
-    if eff["kuresel"]:
-        st.error("🌍 Bu enerji **küresel ölçekte** bir felakettir: bazı etki halkaları tüm gezegeni kaplar. "
-                 "Bu büyüklükte basit patlama formülleri geçerliliğini yitirir; halkalar Dünya'nın "
-                 "yarı çevresiyle (~20.000 km) sınırlandı.")
+    # --- 1) Senaryo ---
+    with st.container(border=True):
+        s1, s2, s3 = st.columns(3)
+        with s1:
+            imp_name = st.selectbox("☄️ Asteroit", fdf["isim"].unique(), key="impact_ast")
+            imp_row = fdf[fdf["isim"] == imp_name].iloc[0]
+            custom = st.checkbox("Çapı ve hızı kendim ayarlayacağım")
+            if custom:
+                imp_d = st.slider("Çap (m)", 1, 15000, int(min(max(imp_row["cap_ort_m"], 1), 15000)))
+                imp_v = st.slider("Hız (km/s)", 11.0, 72.0, float(min(max(imp_row["hiz_kms"], 11.0), 72.0)))
+            else:
+                imp_d, imp_v = float(imp_row["cap_ort_m"]), float(imp_row["hiz_kms"])
+                st.markdown(f"Çap **~{gr.tr_sayi(imp_d)} m** · Hız **{gr.tr_sayi(imp_v, 1)} km/s**  \n"
+                            "<span style='color:#8a94b3;font-size:.85em'>NASA tahmini; Dünya'ya çarpan cisim "
+                            "en az 11 km/s hızla girer.</span>", unsafe_allow_html=True)
+                imp_v = max(imp_v, 11.0)
+        with s2:
+            density_name = st.selectbox("🪨 Bileşim", list(hs.DENSITIES))
+            angle = st.slider("📐 Çarpma açısı (°)", 15, 90, 45, help="90° = dik, 45° en olası açıdır.")
+        with s3:
+            city_names = list(SEHIRLER)
+            city = st.selectbox("💥 Çarpma noktası", city_names, index=city_names.index("İstanbul"))
+            target_label = st.radio("Zemin", list(hs.TARGETS), horizontal=True)
+            water = 3600
+            if hs.TARGETS[target_label] == "deniz":
+                water = st.slider("Su derinliği (m)", 100, 8000, 3600, step=100,
+                                  help="Okyanus ortalaması ~3.600 m; Marmara Denizi en derin ~1.270 m.")
 
-    lat, lon = hs.CITIES[city]
-    mcol, rcol = st.columns([3, 2])
+    model = hs.impact_effects(imp_d, imp_v, hs.DENSITIES[density_name], hs.TARGETS[target_label], angle, water)
+    lat, lon = SEHIRLER[city]
+    affected = hs.affected_cities(model, lat, lon, SEHIRLER)
+
+    # --- 2) Sonuçlar (tam fizik modeli) ---
+    st.markdown(gr.impact_cards_html(model), unsafe_allow_html=True)
+    if model["kuresel"]:
+        st.error("🌍 Bu enerji **küresel ölçekte** bir felakettir: bazı etkiler tüm gezegeni kaplar. Bu ölçekte "
+                 "basitleştirilmiş formüller geçerliliğini yitirir; halkalar Dünya'nın yarı çevresiyle sınırlandı.")
+
+    # --- 3) Ben buradayım ---
+    st.markdown("#### 📍 Ben buradayım: çarpmadan sonra neler yaşarsın?")
+    others = [c for c in city_names if c != city]
+    nearest = min(others, key=lambda c: hs.haversine_km(lat, lon, *SEHIRLER[c]))
+    b1, b2 = st.columns([1, 2])
+    with b1:
+        me = st.selectbox("Senin konumun", others, index=others.index(nearest),
+                          help="Varsayılan olarak çarpma noktasına en yakın şehir seçilir.")
+        me_km = hs.haversine_km(lat, lon, *SEHIRLER[me])
+        me_level, me_text, me_color = hs.worst_effect(model, me_km)
+        st.markdown(
+            f"<div style='border-left:6px solid {me_color};padding:8px 12px;background:#161c33;border-radius:0'>"
+            f"<div style='color:#8a94b3;font-size:.85em'>{me} için en ağır etki</div>"
+            f"<div style='font-size:1.2em;font-weight:700;color:#e8ecf5'>{me_text}</div></div>",
+            unsafe_allow_html=True)
+        st.caption("Süreler çarpma anından itibaren. Isı ışık hızıyla anında, deprem dalgası ~5 km/s, "
+                   "şok dalgası ses hızıyla (~0,34 km/s) gelir.")
+    with b2:
+        st.markdown(gr.observer_timeline_html(hs.observer_events(model, me_km), me, me_km), unsafe_allow_html=True)
+
+    # --- 4) Harita ve etkilenen şehirler ---
+    st.markdown("#### 🗺️ Haritada etki alanı")
+    mcol, tcol = st.columns([3, 2])
     with mcol:
-        st.plotly_chart(gr.impact_map(lat, lon, eff, city), width="stretch")
-    with rcol:
-        st.markdown("##### Etki halkaları")
-        for ring in eff["yaricaplar"]:
-            st.markdown(
-                f"<div style='border-left:6px solid {ring['renk']};padding:6px 10px;margin:6px 0;"
-                f"background:#161c33;border-radius:6px'><b>{ring['isim']}</b> – {ring['km']:,.1f} km"
-                f"<br><span style='color:#aab4d4'>{ring['aciklama']}</span></div>",
-                unsafe_allow_html=True,
-            )
-        st.caption("Yarıçaplar nükleer patlama ölçeklendirmesiyle yaklaşık hesaplanmıştır "
-                   "(Collins vd. 2005, Earth Impact Effects Program).")
-    st.plotly_chart(gr.energy_comparison(eff["enerji_mt"], imp_name), width="stretch")
+        st.plotly_chart(gr.impact_map(lat, lon, model, city, affected, (me, *SEHIRLER[me])),
+                        width="stretch", config={"displayModeBar": False})
+        st.caption("Halkalar: " + " · ".join(f"{r['isim']} {gr.tr_sayi(r['km'])} km" for r in model["yaricaplar"]))
+    with tcol:
+        if affected:
+            st.markdown(f"**Etkilenen şehirler** ({len(affected)}{'+' if len(affected) == 30 else ''})")
+            st.dataframe(
+                pd.DataFrame([{"Şehir": a["sehir"], "Uzaklık": f"{gr.tr_sayi(a['km'])} km",
+                               "Şok dalgası": hs.format_duration(a["sok_varis"]), "En ağır etki": a["etki"]}
+                              for a in affected]),
+                hide_index=True, width="stretch", height=560)
+        else:
+            st.info("Listedeki hiçbir il merkezi ya da dünya şehri etkilenmiyor.")
+
+    st.plotly_chart(gr.energy_comparison(model["enerji_mt"], imp_name), width="stretch",
+                    config={"displayModeBar": False})
+    st.caption("Model: Collins, Melosh & Marcus (2005), *Earth Impact Effects Program* denklemlerinin eğitim amaçlı "
+               "basitleştirilmiş uygulaması (atmosferde parçalanma, krater, deprem, ısı, şok dalgası, fırlatılan "
+               "malzeme, tsunami). Sonuçlar yaklaşıktır; şehirler il merkezi koordinatlarıyla temsil edilir.")
 
 # --- Sekme: Risk analizi ---
 with tab_risk:

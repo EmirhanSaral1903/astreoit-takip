@@ -67,6 +67,33 @@ class CarpmaTest(unittest.TestCase):
         kraterler = [hs.impact_effects(d, 20)["krater_m"] for d in (100, 300, 1000, 5000)]
         self.assertEqual(kraterler, sorted(kraterler))
 
+    def test_chelyabinsk_havada_patlar(self):
+        m = hs.impact_effects(19, 19, 3300, "kara", 18)
+        self.assertTrue(m["havada_patlama"])
+        self.assertTrue(20 < m["patlama_yuksekligi_km"] < 45)
+
+    def test_arizona_krateri(self):
+        m = hs.impact_effects(50, 12.8, 7800, "kara", 45)
+        self.assertTrue(0.8 < m["krater_m"] / 1000 < 2.5)
+
+    def test_deprem_azalmasi_surekli(self):
+        m = hs.impact_effects(1000, 20)
+        a, b = hs.effects_at(m, 59.999)["deprem_M"], hs.effects_at(m, 60.001)["deprem_M"]
+        self.assertAlmostEqual(a, b, delta=0.05)  # Collins vd. formülündeki küçük sıçrama
+
+    def test_gozlemci_olaylari_sirali(self):
+        m = hs.impact_effects(1200, 17.4)
+        ev = hs.observer_events(m, 91)
+        self.assertTrue(ev)
+        self.assertEqual([e["t"] for e in ev], sorted(e["t"] for e in ev))
+
+    def test_etkilenen_sehirler_yakindan_uzaga(self):
+        from sehirler import SEHIRLER, TURKIYE
+        self.assertEqual(len(TURKIYE), 81)
+        rows = hs.affected_cities(hs.impact_effects(1200, 17.4), *SEHIRLER["İstanbul"], SEHIRLER)
+        self.assertTrue(rows)
+        self.assertEqual([r["km"] for r in rows], sorted(r["km"] for r in rows))
+
 
 class YakinGecisTest(unittest.TestCase):
     # 2015 VH65'in JPL SBDB yörünge elemanları (epok JD 2461200.5). NASA: 10 Kas 2026 00:24'te 9,69 LD.

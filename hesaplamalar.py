@@ -214,79 +214,377 @@ def risk_level(score: float) -> tuple[str, str]:
 
 
 # ===========================================================================
-# 3) ÇARPMA ETKİLERİ  (Collins, Melosh & Marcus 2005 - Earth Impact Effects Program)
+# 3) ÇARPMA ETKİLERİ
+#    Collins, Melosh & Marcus (2005), "Earth Impact Effects Program", Meteoritics & Planetary Science 40(6).
+#    Makaledeki denklemlerin eğitim amaçlı BASİTLEŞTİRİLMİŞ bir uygulamasıdır; sonuçlar yaklaşıktır.
 # ===========================================================================
 MT_TNT_J = 4.184e15  # 1 megaton TNT = 4.184e15 joule
+KT_TNT_J = 4.184e12
+G = 9.81
+R_EARTH_KM = 6371.0
 DENSITIES = {"Taşlı (kaya)": 3000, "Demir-nikel": 7800, "Kuyruklu yıldız (buz)": 1000}
-TARGET_DENSITY = {"Kara (kaya)": 2500, "Okyanus / tortul": 1500}
+TARGETS = {"Kara (kaya)": "kara", "Deniz / okyanus": "deniz"}
+TARGET_ROCK_DENSITY = 2500
+WATER_DENSITY = 1000
+
+# Atmosfer (Collins 2005, Bölüm 3)
+ATM_H = 8000.0       # ölçek yüksekliği (m)
+ATM_RHO0 = 1.2       # deniz seviyesinde hava yoğunluğu (kg/m3)
+DRAG_CD = 2.0
+PANCAKE_FP = 7.0     # parçalanan bulutun en fazla genişleme oranı
 
 # Bilinen patlamalar (megaton TNT)
 ENERGY_REFERENCES = {
     "Hiroşima atom bombası (1945)": 0.015,
     "Çelyabinsk meteoru (2013)": 0.5,
-    "Çar Bombası - en büyük nükleer test": 50,
     "Tunguska olayı (1908)": 12,
+    "Çar Bombası - en büyük nükleer test": 50,
     "Krakatoa yanardağı (1883)": 200,
     "Dinozorları yok eden Chicxulub": 1e8,
 }
+CRATER_REFERENCES = {  # nihai krater çapı (km)
+    "Arizona Meteor Krateri (ABD)": 1.2,
+    "Ries Krateri (Almanya)": 24,
+    "Chicxulub Krateri (Meksika)": 180,
+}
+QUAKE_REFERENCES = {  # moment büyüklüğü
+    "1999 Gölcük depremi": 7.6,
+    "2023 Kahramanmaraş depremi": 7.8,
+    "1960 Şili depremi (kayıtlardaki en büyük)": 9.5,
+}
 
-# 1 megatonluk patlama için yaklaşık etki yarıçapları (km); enerjiyle ölçeklenir.
-EFFECT_RADII_1MT = [
-    # (isim, yarıçap_km, üs, renk, açıklama)
-    ("Ateş topu", 1.0, 0.40, "#ffffff", "Her şey buharlaşır"),
-    ("Ağır hasar (20 psi)", 2.2, 1 / 3, "#e74c3c", "Betonarme binalar yıkılır"),
-    ("3. derece yanık", 10.0, 0.41, "#f39c12", "Açıkta olan herkes ağır yanık alır"),
-    ("Orta hasar (5 psi)", 4.7, 1 / 3, "#f1c40f", "Konutların çoğu çöker"),
-    ("Hafif hasar (1 psi)", 11.6, 1 / 3, "#3498db", "Camlar kırılır, yaralanmalar"),
+# Hava şoku basınç eşikleri (Pa) -> hasar
+BLAST_LEVELS = [
+    # (eşik Pa, halka adı, renk, açıklama)
+    (138_000, "Ağır hasar (20 psi)", "#e74c3c", "Betonarme binalar yıkılır"),
+    (34_500, "Orta hasar (5 psi)", "#f1c40f", "Konutların çoğu çöker"),
+    (20_700, "Yaralanma (3 psi)", "#e67e22", "Ağır yaralanmalar, ağaçlar devrilir"),
+    (6_900, "Hafif hasar (1 psi)", "#3498db", "Hafif yapı hasarı, uçan camlar yaralar"),
+    (1_000, "Cam kırılması (0,15 psi)", "#85c1e9", "Pencereler kırılır (Çelyabinsk 2013'teki gibi)"),
 ]
+# Isı eşikleri (J/m²), 1 Mt için; enerjiyle E^(1/6) ölçeklenir (Collins 2005, Tablo 2)
+THERMAL_LEVELS_1MT = [
+    (1.0e6, "Giysiler tutuşur", "#ff6b6b"),
+    (0.42e6, "3. derece yanık", "#f39c12"),
+    (0.25e6, "2. derece yanık", "#f8c471"),
+]
+SOUND_SPEED_KMS = 0.34
+SEISMIC_SPEED_KMS = 5.0
+
+MAX_EFFECT_RADIUS_KM = math.pi * R_EARTH_KM  # ≈ 20.015 km: Dünya üzerindeki en uzak nokta
 
 
-MAX_EFFECT_RADIUS_KM = math.pi * 6371.0  # ≈ 20.015 km: Dünya üzerindeki en uzak nokta
+def _yield_strength(rho_i: float) -> float:
+    """Cismin dayanımı (Pa), yoğunluktan (Collins 2005, denk. 10)."""
+    return 10 ** (2.107 + 0.0624 * math.sqrt(rho_i))
+
+
+def _atmospheric_entry(L0: float, v0: float, rho_i: float, theta: float) -> dict:
+    """Parçalanma yüksekliği, havada patlama yüksekliği ve yere çarpma hızı (Collins 2005, denk. 8-20)."""
+    Yi = _yield_strength(rho_i)
+    If = 4.07 * DRAG_CD * ATM_H * Yi / (rho_i * L0 * v0**2 * math.sin(theta))
+    # Parçalanmadan inen cisim için yere varış hızı (denk. 8, z = 0)
+    v_ground = v0 * math.exp(-3 * ATM_RHO0 * DRAG_CD * ATM_H / (4 * rho_i * L0 * math.sin(theta)))
+    if If >= 1:  # dayanım yeterli: parçalanmadan yere ulaşır
+        return dict(breakup_m=None, burst_m=None, v_ground=v_ground)
+    z_star = -ATM_H * (math.log(Yi / (ATM_RHO0 * v0**2)) + 1.308 - 0.314 * If - 1.303 * math.sqrt(1 - If))
+    rho_z = ATM_RHO0 * math.exp(-z_star / ATM_H)
+    l_disp = L0 * math.sin(theta) * math.sqrt(rho_i / (DRAG_CD * rho_z))
+    z_burst = z_star - 2 * ATM_H * math.log(1 + l_disp / (2 * ATM_H) * math.sqrt(PANCAKE_FP**2 - 1))
+    if z_burst > 0:
+        return dict(breakup_m=max(z_star, 0), burst_m=z_burst, v_ground=0.0)
+    return dict(breakup_m=max(z_star, 0), burst_m=None, v_ground=v_ground)
+
+
+def _transient_crater(L: float, v: float, rho_i: float, rho_t: float, theta: float, coef: float = 1.161) -> float:
+    """Geçici krater çapı (m) (Collins 2005, denk. 21; su için katsayı 1.365, denk. 22)."""
+    return coef * (rho_i / rho_t) ** (1 / 3) * L**0.78 * v**0.44 * G**-0.22 * math.sin(theta) ** (1 / 3)
+
+
+def _final_crater(d_tc: float) -> tuple[float, float]:
+    """Nihai krater çapı ve derinliği (m). Basit/karmaşık ayrımı 3,2 km (denk. 25-28)."""
+    if 1.25 * d_tc <= 3200:
+        return 1.25 * d_tc, d_tc / (2 * math.sqrt(2))
+    d_fr = 1.17 * d_tc**1.13 / 3200**0.13
+    return d_fr, 400 * (d_fr / 1000) ** 0.3
 
 
 def impact_effects(diameter_m: float, velocity_kms: float, density: float = 3000,
-                   target_density: float = 2500, angle_deg: float = 45) -> dict:
-    """Bir çarpmanın kütle, enerji, krater ve hasar yarıçaplarını hesaplar."""
-    radius = diameter_m / 2
-    mass = density * (4 / 3) * math.pi * radius**3          # kg
-    v = velocity_kms * 1000                                 # m/s
-    energy_j = 0.5 * mass * v**2
+                   target: str = "kara", angle_deg: float = 45, water_depth_m: float = 3600) -> dict:
+    """
+    Bir çarpmanın tüm ana sonuçlarını hesaplar. Uzaklığa bağlı etkiler için effects_at() kullanılır.
+    target: "kara" ya da "deniz" (deniz için water_depth_m su derinliği).
+    """
+    L0, v0, theta = float(diameter_m), float(velocity_kms) * 1000, math.radians(angle_deg)
+    mass = density * (4 / 3) * math.pi * (L0 / 2) ** 3
+    energy_j = 0.5 * mass * v0**2
     energy_mt = energy_j / MT_TNT_J
 
-    # Atmosferde parçalanma: küçük, düşük yoğunluklu cisimler yere ulaşmadan patlar.
-    airburst = (density < 5000 and diameter_m < 50) or (density >= 5000 and diameter_m < 10)
+    entry = _atmospheric_entry(L0, v0, density, theta)
+    airburst = entry["burst_m"] is not None
+    v_g = entry["v_ground"]
+    ground_j = 0.0 if airburst else 0.5 * mass * v_g**2
+    blast_j = energy_j if airburst else ground_j  # hava şoku: havada patlamada tüm enerji, aksi halde yere ulaşan
 
-    # Geçici krater (Collins 2005, denklem 21) ve nihai krater çapı
-    g = 9.81
-    theta = math.radians(angle_deg)
-    d_tc = 1.161 * (density / target_density) ** (1 / 3) * diameter_m**0.78 * v**0.44 * g**-0.22 * math.sin(theta) ** (1 / 3)
-    # Basit krater 1.25·D_tc; bu değer 3.2 km'yi aşarsa karmaşık krater formülü (Collins 2005, denk. 27)
-    d_final = 1.25 * d_tc if 1.25 * d_tc <= 3200 else 1.17 * d_tc**1.13 / 3200**0.13
-    if airburst:
-        d_final = 0.0
+    ocean = target == "deniz"
+    crater_m = depth_m = d_tc = 0.0
+    water_cavity_m = rim_wave_m = 0.0
+    if not airburst:
+        v_floor = v_g
+        if ocean:
+            water_cavity_m = _transient_crater(L0, v_g, density, WATER_DENSITY, theta, coef=1.365)
+            rim_wave_m = min(water_cavity_m / 14.1, water_depth_m)
+            v_floor = v_g * math.exp(-3 * WATER_DENSITY * DRAG_CD * water_depth_m / (2 * density * L0 * math.sin(theta)))
+        if v_floor > 100:  # deniz tabanına anlamlı hızla ulaşıyorsa krater oluşur
+            d_tc = _transient_crater(L0, v_floor, density, TARGET_ROCK_DENSITY, theta)
+            crater_m, depth_m = _final_crater(d_tc)
 
-    # Nükleer ölçekleme çok büyük enerjilerde geçerliliğini yitirir; yarıçapı Dünya'nın
-    # yarı çevresiyle (karşı kutup noktası) sınırlarız -> "küresel etki".
-    radii = []
-    for name, r1, exp, color, desc in EFFECT_RADII_1MT:
-        km = r1 * energy_mt**exp
-        capped = km > MAX_EFFECT_RADIUS_KM
-        radii.append(dict(isim=name, km=min(km, MAX_EFFECT_RADIUS_KM), renk=color,
-                          aciklama=desc + (" (küresel etki – tüm gezegen)" if capped else ""),
-                          sinirlandi=capped))
-    return dict(
+    fireball_m = 0.002 * ground_j ** (1 / 3) if (not airburst and v_g >= 15_000) else 0.0
+    quake_M = 0.67 * math.log10(ground_j) - 5.87 if ground_j > 0 else None
+
+    model = dict(
         kutle_kg=mass, enerji_j=energy_j, enerji_mt=energy_mt,
         hirosima_kati=energy_mt / ENERGY_REFERENCES["Hiroşima atom bombası (1945)"],
-        havada_patlama=airburst, krater_m=d_final, krater_derinlik_m=d_final / 5,
-        yaricaplar=sorted(radii, key=lambda r: r["km"], reverse=True),
-        kuresel=any(r["sinirlandi"] for r in radii),
+        havada_patlama=airburst,
+        patlama_yuksekligi_km=(entry["burst_m"] / 1000) if airburst else None,
+        parcalanma_yuksekligi_km=(entry["breakup_m"] / 1000) if entry["breakup_m"] is not None else None,
+        yere_hiz_kms=v_g / 1000, yere_enerji_mt=ground_j / MT_TNT_J,
+        yere_enerji_orani=ground_j / energy_j if energy_j else 0,
+        _blast_j=blast_j, _ground_j=ground_j, _burst_m=entry["burst_m"] or 0.0,
+        gecici_krater_m=d_tc, krater_m=crater_m, krater_derinlik_m=depth_m,
+        ates_topu_km=fireball_m / 1000, deprem_M=quake_M,
+        deniz=ocean, su_derinligi_m=water_depth_m if ocean else 0, su_boslugu_m=water_cavity_m,
+        kiyi_dalgasi_m=rim_wave_m,
+    )
+    model["yaricaplar"], model["kuresel"] = _effect_radii(model)
+    return model
+
+
+# ---------------------------------------------------------------------------
+# Uzaklığa bağlı etkiler
+# ---------------------------------------------------------------------------
+def _overpressure(model: dict, r_km: float) -> float:
+    """Hava şoku aşırı basıncı (Pa), 1 kt ölçekli (Collins 2005, denk. 54). Havada patlamada eğik mesafe."""
+    E_kt = model["_blast_j"] / KT_TNT_J
+    if E_kt <= 0:
+        return 0.0
+    r_m = math.hypot(r_km * 1000, model["_burst_m"])
+    r1 = max(r_m, 1.0) / E_kt ** (1 / 3)
+    px, rx = 75_000.0, 290.0
+    return px * rx / (4 * r1) * (1 + 3 * (rx / r1) ** 1.3)
+
+
+def _wind_speed(p: float) -> float:
+    """Şok dalgası arkasındaki rüzgâr hızı (m/s) (denk. 57)."""
+    P0, c0 = 1e5, 330.0
+    return 5 * p / (7 * P0) * c0 / math.sqrt(1 + 6 * p / (7 * P0))
+
+
+def _thermal(model: dict, r_km: float) -> float:
+    """Isı enerjisi akısı (J/m²); ateş topunun ufkun üstünde kalan kısmı hesaba katılır (denk. 32-37)."""
+    Rf = model["ates_topu_km"] * 1000
+    if Rf <= 0:
+        return 0.0
+    r = max(r_km * 1000, 1.0)
+    delta = r / (R_EARTH_KM * 1000)
+    h = (1 - math.cos(delta)) * R_EARTH_KM * 1000  # ufkun altında kalan yükseklik
+    if h >= Rf:
+        return 0.0
+    d = math.acos(h / Rf)
+    f = (2 / math.pi) * (d - (h / Rf) * math.sin(d))
+    return f * 3e-3 * model["_ground_j"] / (2 * math.pi * r**2)
+
+
+def _thermal_thresholds(model: dict):
+    e_mt = max(model["_ground_j"] / MT_TNT_J, 1e-9)
+    return [(phi * e_mt ** (1 / 6), name, color) for phi, name, color in THERMAL_LEVELS_1MT]
+
+
+def _quake_at(model: dict, r_km: float) -> float | None:
+    """Uzaklıktaki etkin deprem büyüklüğü (Collins 2005, denk. 40). r km, Δ radyan."""
+    M = model["deprem_M"]
+    if M is None:
+        return None
+    if r_km < 60:
+        return M - 0.0238 * r_km
+    if r_km < 700:
+        return M - 0.0048 * r_km - 1.1644
+    return M - 1.66 * math.log10(r_km / R_EARTH_KM) - 6.399
+
+
+def _ejecta_m(model: dict, r_km: float) -> float:
+    """Fırlatılan malzeme kalınlığı (m) (denk. 47)."""
+    d_tc = model["gecici_krater_m"]
+    r = r_km * 1000
+    if d_tc <= 0 or r <= d_tc / 2:
+        return 0.0
+    return d_tc**4 / (112 * r**3)
+
+
+def _tsunami_m(model: dict, r_km: float) -> float:
+    """Tsunami dalga yüksekliği (m), kıyı dalgasının 1/r ile azalması (Collins 2005, Bölüm 10)."""
+    if not model["deniz"] or model["su_boslugu_m"] <= 0:
+        return 0.0
+    R_rw = 0.75 * model["su_boslugu_m"]
+    r = r_km * 1000
+    return model["kiyi_dalgasi_m"] if r <= R_rw else model["kiyi_dalgasi_m"] * R_rw / r
+
+
+def effects_at(model: dict, r_km: float) -> dict:
+    """Çarpma noktasından r_km uzaklıkta etkiler ve varış süreleri (saniye)."""
+    p = _overpressure(model, r_km)
+    slant_km = math.hypot(r_km, model["_burst_m"] / 1000)
+    return dict(
+        uzaklik_km=r_km,
+        krater_icinde=r_km * 1000 <= model["krater_m"] / 2,
+        ates_topu_icinde=r_km <= model["ates_topu_km"],
+        isi_jm2=_thermal(model, r_km),
+        isi_esikleri=_thermal_thresholds(model),
+        basinc_pa=p, ruzgar_ms=_wind_speed(p), sok_varis_s=slant_km / SOUND_SPEED_KMS,
+        deprem_M=_quake_at(model, r_km), deprem_varis_s=r_km / SEISMIC_SPEED_KMS,
+        ejekta_m=_ejecta_m(model, r_km), ejekta_varis_s=math.sqrt(2 * r_km * 1000 / G),
+        tsunami_m=_tsunami_m(model, r_km),
+        tsunami_varis_s=(r_km * 1000 / math.sqrt(G * model["su_derinligi_m"])) if model["deniz"] else None,
     )
 
 
+def _solve_radius(fn, threshold: float, hi: float = MAX_EFFECT_RADIUS_KM) -> tuple[float, bool]:
+    """fn(r) azalan; fn(r) = threshold olduğu r (km). Dünya yarı çevresinde bile aşılıyorsa (hi, True)."""
+    if fn(0.001) < threshold:
+        return 0.0, False
+    if fn(hi) >= threshold:
+        return hi, True
+    lo = 0.001
+    for _ in range(60):
+        mid = math.sqrt(lo * hi)
+        lo, hi = (mid, hi) if fn(mid) >= threshold else (lo, mid)
+    return hi, False
+
+
+def _effect_radii(model: dict) -> tuple[list[dict], bool]:
+    radii = []
+    if model["ates_topu_km"] > 0:
+        radii.append(dict(isim="Ateş topu", km=model["ates_topu_km"], renk="#ffffff",
+                          aciklama="Her şey buharlaşır", sinirlandi=False))
+    for phi, name, color in _thermal_thresholds(model)[1:2]:  # haritada yalnızca 3. derece yanık
+        km, capped = _solve_radius(lambda r: _thermal(model, r), phi)
+        if km > model["ates_topu_km"]:
+            radii.append(dict(isim=name, km=km, renk=color, aciklama="Açıkta olan herkes ağır yanık alır",
+                              sinirlandi=capped))
+    for p, name, color, desc in BLAST_LEVELS:
+        km, capped = _solve_radius(lambda r: _overpressure(model, r), p)
+        if km > 0:
+            radii.append(dict(isim=name, km=km, renk=color, aciklama=desc, sinirlandi=capped))
+    for r in radii:
+        if r["sinirlandi"]:
+            r["aciklama"] += " (küresel etki – tüm gezegen)"
+    radii.sort(key=lambda r: r["km"], reverse=True)
+    return radii, any(r["sinirlandi"] for r in radii)
+
+
+def worst_effect(model: dict, r_km: float) -> tuple[int, str, str]:
+    """Bir noktadaki en ağır etki: (şiddet 0-9, kısa açıklama, renk). 0 = etkilenmez."""
+    e = effects_at(model, r_km)
+    if e["krater_icinde"]:
+        return 9, "Krater içinde kalır", "#6e2c00"
+    if e["ates_topu_icinde"]:
+        return 9, "Ateş topu: buharlaşır", "#ffffff"
+    levels = []
+    for i, (p, _, color, desc) in enumerate(BLAST_LEVELS):
+        if e["basinc_pa"] >= p:
+            levels.append(((8, 6, 5, 4, 2)[i], desc, color))
+            break
+    for phi, name, color in e["isi_esikleri"]:
+        if e["isi_jm2"] >= phi:
+            levels.append((7 if name != "2. derece yanık" else 4, name, color))
+            break
+    if e["deprem_M"] is not None and e["deprem_M"] >= 5:
+        levels.append((5 if e["deprem_M"] >= 6.5 else 3, f"Deprem (etkin {_tr(e['deprem_M'], 1)})", "#9b59b6"))
+    if e["tsunami_m"] >= 1:
+        levels.append((6 if e["tsunami_m"] >= 5 else 3, f"Tsunami ~{_tr(e['tsunami_m'])} m (kıyıda)", "#1abc9c"))
+    if e["ejekta_m"] >= 0.01:
+        levels.append((3, f"Kaya yağmuru ~{_tr(e['ejekta_m'] * 100)} cm", "#95a5a6"))
+    return max(levels) if levels else (0, "Etkilenmez", "#7f8c8d")
+
+
+# ---------------------------------------------------------------------------
+# Biçimlendirme ve kıyaslama
+# ---------------------------------------------------------------------------
+def _tr(x: float, d: int = 0) -> str:
+    return f"{x:,.{d}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def format_energy(mt: float) -> str:
+    """Megaton değerini Türkçe okunur metne çevirir."""
+    if mt < 0.001:
+        return f"{_tr(mt * 1e6, 1)} ton TNT"
+    if mt < 1:
+        return f"{_tr(mt * 1000, 1)} kiloton TNT"
+    return f"{_tr(mt, 1)} megaton TNT"
+
+
+def format_duration(s: float) -> str:
+    if s < 1:
+        return "anında"
+    if s < 60:
+        return f"{s:.0f} sn"
+    if s < 3600:
+        m, sec = divmod(round(s), 60)
+        return f"{m} dk {sec} sn" if m < 10 and sec else f"{m} dk"
+    h, m = divmod(round(s / 60), 60)
+    return f"{h} sa {m} dk" if m else f"{h} sa"
+
+
+def _ratio_text(value: float, ref_name: str, ref_value: float) -> str:
+    """'≈ 492 × Krakatoa yanardağı (1883)' biçiminde kıyas (Türkçe ek uyumu sorunlarından kaçınır)."""
+    ratio = value / ref_value
+    if 0.8 <= ratio <= 1.25:
+        return f"≈ {ref_name} kadar"
+    digits = 2 if ratio < 1 else (1 if ratio < 10 else 0)
+    return f"≈ {_tr(ratio, digits)} × {ref_name}"
+
+
+def _nearest_ref(value: float, refs: dict) -> tuple[str, float]:
+    return min(refs.items(), key=lambda kv: abs(math.log10(max(value, 1e-12) / kv[1])))
+
+
+def compare_energy(mt: float) -> str:
+    name, ref = _nearest_ref(mt, ENERGY_REFERENCES)
+    return _ratio_text(mt, name, ref)
+
+
+def compare_crater(km: float) -> str:
+    name, ref = _nearest_ref(km, CRATER_REFERENCES)
+    return _ratio_text(km, name, ref)
+
+
+def compare_quake(M: float) -> str:
+    """Deprem enerjisi 10^(1.5·ΔM) ile ölçeklenir."""
+    name, ref = min(QUAKE_REFERENCES.items(), key=lambda kv: abs(kv[1] - M))
+    ratio = 10 ** (1.5 * (M - ref))
+    if 0.7 <= ratio <= 1.4:
+        return f"≈ {name} kadar"
+    return f"≈ {_tr(ratio, 2 if ratio < 1 else (1 if ratio < 10 else 0))} × {name} (enerji)"
+
+
+def quake_feel(M: float | None) -> str:
+    """Etkin deprem büyüklüğünün hissedilişi (Mercalli ölçeğine yaklaşık karşılık)."""
+    if M is None or M < 2:
+        return "hissedilmez"
+    for limit, text in ((3, "çok hafif; yalnızca bazı kişiler hisseder"), (4, "hafif sallantı, asılı eşyalar sallanır"),
+                        (5, "herkes hisseder, camlar ve kapılar titrer"), (6, "eşyalar devrilir, sıvalar çatlar"),
+                        (7, "zayıf binalarda ağır hasar"), (8, "sağlam binalarda bile hasar, bazıları yıkılır")):
+        if M < limit:
+            return text
+    return "yapıların çoğu yıkılır, zemin yarılır"
+
+
+# ---------------------------------------------------------------------------
+# Harita yardımcıları
+# ---------------------------------------------------------------------------
 def circle_coords(lat: float, lon: float, radius_km: float, n: int = 120):
     """Harita üzerinde verilen merkez etrafında radius_km yarıçaplı daire koordinatları."""
-    R = 6371.0
-    ang = radius_km / R
+    ang = radius_km / R_EARTH_KM
     lat1, lon1 = math.radians(lat), math.radians(lon)
     brg = np.linspace(0, 2 * np.pi, n)
     lat2 = np.arcsin(np.sin(lat1) * np.cos(ang) + np.cos(lat1) * np.sin(ang) * np.cos(brg))
@@ -294,22 +592,83 @@ def circle_coords(lat: float, lon: float, radius_km: float, n: int = 120):
     return np.degrees(lat2), (np.degrees(lon2) + 540) % 360 - 180
 
 
-CITIES = {
-    "İstanbul": (41.0082, 28.9784),
-    "Ankara": (39.9334, 32.8597),
-    "İzmir": (38.4237, 27.1428),
-    "New York": (40.7128, -74.0060),
-    "Londra": (51.5074, -0.1278),
-    "Paris": (48.8566, 2.3522),
-    "Tokyo": (35.6762, 139.6503),
-}
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """İki nokta arasındaki büyük çember uzaklığı (km)."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * R_EARTH_KM * math.asin(min(1.0, math.sqrt(a)))
 
 
-def format_energy(mt: float) -> str:
-    """Megaton değerini okunur metne çevirir."""
-    if mt < 0.001:
-        return f"{mt * 1e6:,.1f} ton TNT"
-    if mt < 1:
-        return f"{mt * 1000:,.1f} kiloton TNT"
-    return f"{mt:,.1f} megaton TNT"
+# ---------------------------------------------------------------------------
+# "Ben buradayım" zaman çizelgesi ve etkilenen şehirler
+# ---------------------------------------------------------------------------
+def _thickness_text(m: float) -> str:
+    if m >= 1:
+        return f"{_tr(m, 1)} m"
+    if m >= 0.01:
+        return f"{_tr(m * 100, 1)} cm"
+    return f"{_tr(m * 1000, 1)} mm"
 
+
+def observer_events(model: dict, r_km: float) -> list[dict]:
+    """Çarpma noktasından r_km uzaktaki bir gözlemcinin yaşayacakları, zamana göre sıralı."""
+    e = effects_at(model, r_km)
+    if e["krater_icinde"]:
+        return [dict(t=0, baslik="Çarpma noktasındasın", renk="#e74c3c",
+                     aciklama="Krater içinde kalırsın; hayatta kalma şansı yok.")]
+    events = []
+    if model["havada_patlama"]:
+        events.append(dict(t=0, baslik="Gökyüzünde göz kamaştırıcı parlama", renk="#f5b041",
+                           aciklama=f"Asteroit {_tr(model['patlama_yuksekligi_km'], 1)} km yükseklikte parçalanıp "
+                                    "patlar; birkaç saniye boyunca Güneş'ten parlak görünür."))
+    elif model["ates_topu_km"] > 0:
+        if e["ates_topu_icinde"]:
+            return [dict(t=0, baslik="Ateş topunun içindesin", renk="#e74c3c",
+                         aciklama="Sıcaklık binlerce derece; her şey anında buharlaşır.")]
+        phi = e["isi_jm2"]
+        if phi <= 0:
+            events.append(dict(t=0, baslik="Ateş topu ufkun altında", renk="#7f8c8d",
+                               aciklama="Dünya'nın eğimi nedeniyle ateş topunu göremezsin; ısı sana ulaşmaz."))
+        else:
+            clothes, burn3, burn2 = (t for t, _, _ in e["isi_esikleri"])
+            text, color = ("Isı dalgası giysileri tutuşturur, ağaçlar ve ahşap yapılar alev alır.", "#e74c3c") \
+                if phi >= clothes else ("Açıktaysan 3. derece yanıklar; kuru otlar tutuşur.", "#e67e22") \
+                if phi >= burn3 else ("Açık tende 2. derece yanıklar.", "#f5b041") \
+                if phi >= burn2 else ("Yoğun bir ısı hissedilir ama yanık oluşmaz.", "#f8c471")
+            events.append(dict(t=0, baslik="Ufukta ateş topu belirir", renk=color, aciklama=text))
+    if e["deprem_M"] is not None and e["deprem_M"] >= 2:
+        events.append(dict(t=e["deprem_varis_s"], baslik=f"Deprem (etkin büyüklük {_tr(e['deprem_M'], 1)})",
+                           renk="#9b59b6", aciklama=quake_feel(e["deprem_M"]).capitalize() + "."))
+    if e["ejekta_m"] >= 0.001:
+        events.append(dict(t=e["ejekta_varis_s"], baslik="Kaya ve toz yağmuru", renk="#95a5a6",
+                           aciklama=f"Kraterden fırlayan malzeme yaklaşık {_thickness_text(e['ejekta_m'])} "
+                                    "kalınlığında birikir."))
+    p = e["basinc_pa"]
+    if p >= BLAST_LEVELS[-1][0]:
+        desc = next(d for t, _, _, d in BLAST_LEVELS if p >= t)
+        events.append(dict(t=e["sok_varis_s"], baslik="Şok dalgası ulaşır", renk="#3498db",
+                           aciklama=f"{desc}. Rüzgâr ~{_tr(e['ruzgar_ms'] * 3.6)} km/sa."))
+    elif p >= 200:
+        events.append(dict(t=e["sok_varis_s"], baslik="Uzaktan gök gürültüsü", renk="#5d6d7e",
+                           aciklama="Güçlü bir patlama sesi duyulur; zarar vermez."))
+    if e["tsunami_m"] >= 0.5:
+        events.append(dict(t=e["tsunami_varis_s"], baslik="Tsunami (kıyıdaysan)", renk="#1abc9c",
+                           aciklama=f"~{_tr(e['tsunami_m'], 1)} m yüksekliğinde dalgalar. "
+                                    "Kıyıdan uzak ve yüksekteysen etkilenmezsin."))
+    if not events:
+        events.append(dict(t=0, baslik="Hissedilir bir etki yok", renk="#2ecc71",
+                           aciklama="Bu uzaklıkta çarpmayı yalnızca haberlerden duyarsın."))
+    return sorted(events, key=lambda ev: ev["t"])
+
+
+def affected_cities(model: dict, lat: float, lon: float, cities: dict, limit: int = 30) -> list[dict]:
+    """Etkilenen şehirler: uzaklık, şok dalgası varış süresi ve en ağır etki (uzaklığa göre sıralı)."""
+    rows = []
+    for name, (la, lo) in cities.items():
+        r = haversine_km(lat, lon, la, lo)
+        level, text, color = worst_effect(model, r)
+        if level > 0:
+            rows.append(dict(sehir=name, lat=la, lon=lo, km=r, siddet=level, etki=text, renk=color,
+                             sok_varis=effects_at(model, r)["sok_varis_s"]))
+    return sorted(rows, key=lambda x: x["km"])[:limit]
