@@ -1,0 +1,97 @@
+"""Hesaplama ve veri dönüştürme fonksiyonları için birim testleri.
+
+Çalıştırmak için (proje klasöründe):  python -m unittest discover tests
+"""
+
+import io
+import math
+import sys
+import unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import hesaplamalar as hs  # noqa: E402
+import nasa_api as na  # noqa: E402
+
+SAMPLE = ROOT / "data" / "neo_2026-11-08_2026-11-17.json"
+
+
+class KeplerTest(unittest.TestCase):
+    def test_kepler_denklemi_saglanir(self):
+        for e in (0.0, 0.2, 0.7, 0.95):
+            for M in (0.1, 1.0, 3.0, 5.5):
+                E = hs.solve_kepler(M, e)
+                self.assertAlmostEqual(E - e * math.sin(E), M, places=8)
+
+    def test_dunya_gunesten_yaklasik_1_au(self):
+        el = hs.planet_elements("Dünya")
+        # 3 Ocak civarı günberi (~0.983 AU), 4 Temmuz civarı günöte (~1.017 AU)
+        for dt, r_beklenen in [(datetime(2026, 1, 3, tzinfo=timezone.utc), 0.983),
+                               (datetime(2026, 7, 4, tzinfo=timezone.utc), 1.017)]:
+            p = hs.position_at(el["a"], el["e"], el["i"], el["node"], el["argp"],
+                               el["M0"], el["epoch"], el["n"], jd=hs.julian_date(dt))
+            self.assertAlmostEqual(math.dist(p, (0, 0, 0)), r_beklenen, delta=0.002)
+
+
+class RiskTest(unittest.TestCase):
+    def test_sinirlar(self):
+        self.assertEqual(hs.risk_score(1, 1000, 1, False), 0)
+        self.assertEqual(hs.risk_score(10_000, 0.01, 80, True), 100)
+
+    def test_seviye(self):
+        self.assertEqual(hs.risk_level(0)[0], "Çok düşük")
+        self.assertEqual(hs.risk_level(100)[0], "Çok yüksek")
+
+
+class CarpmaTest(unittest.TestCase):
+    def test_kucuk_cisim_havada_patlar(self):
+        eff = hs.impact_effects(20, 17)
+        self.assertTrue(eff["havada_patlama"])
+        self.assertEqual(eff["krater_m"], 0)
+
+    def test_enerji_kinetik_enerjiye_esit(self):
+        eff = hs.impact_effects(100, 20, density=3000)
+        kutle = 3000 * 4 / 3 * math.pi * 50**3
+        self.assertAlmostEqual(eff["enerji_j"], 0.5 * kutle * 20_000**2, delta=1)
+
+    def test_buyuk_carpmada_yaricap_sinirlanir(self):
+        eff = hs.impact_effects(15_000, 72)
+        self.assertTrue(eff["kuresel"])
+        for ring in eff["yaricaplar"]:
+            self.assertLessEqual(ring["km"], hs.MAX_EFFECT_RADIUS_KM)
+
+    def test_krater_buyuklukle_artar(self):
+        kraterler = [hs.impact_effects(d, 20)["krater_m"] for d in (100, 300, 1000, 5000)]
+        self.assertEqual(kraterler, sorted(kraterler))
+
+
+class VeriTest(unittest.TestCase):
+    def test_tarih_parcalama(self):
+        parcalar = list(na._date_chunks(date(2026, 1, 1), date(2026, 1, 20)))
+        self.assertEqual(len(parcalar), 3)
+        self.assertEqual(parcalar[0], (date(2026, 1, 1), date(2026, 1, 7)))
+        self.assertEqual(parcalar[-1][1], date(2026, 1, 20))
+
+    def test_ornek_dosya_ayristirilir(self):
+        df = na.parse_feed(na.load_json(SAMPLE))
+        self.assertGreater(len(df), 0)
+        self.assertTrue((df["cap_max_m"] >= df["cap_min_m"]).all())
+
+    def test_bozuk_kayit_atlanir(self):
+        raw = {"near_earth_objects": {"2026-01-01": [{"id": "1", "close_approach_data": [{}]}]}}
+        self.assertTrue(na.parse_feed(raw).empty)
+
+    def test_isim_temizleme(self):
+        self.assertEqual(na._clean_name("(2020 DR2)"), "2020 DR2")
+        self.assertEqual(na._clean_name("274138 (2008 FU61)"), "274138 (2008 FU61)")
+
+    def test_bozuk_json_hata_verir(self):
+        with self.assertRaises(ValueError):
+            na.load_json(io.StringIO("{bozuk"))
+
+
+if __name__ == "__main__":
+    unittest.main()

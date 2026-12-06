@@ -166,6 +166,9 @@ EFFECT_RADII_1MT = [
 ]
 
 
+MAX_EFFECT_RADIUS_KM = math.pi * 6371.0  # ≈ 20.015 km: Dünya üzerindeki en uzak nokta
+
+
 def impact_effects(diameter_m: float, velocity_kms: float, density: float = 3000,
                    target_density: float = 2500, angle_deg: float = 45) -> dict:
     """Bir çarpmanın kütle, enerji, krater ve hasar yarıçaplarını hesaplar."""
@@ -182,19 +185,26 @@ def impact_effects(diameter_m: float, velocity_kms: float, density: float = 3000
     g = 9.81
     theta = math.radians(angle_deg)
     d_tc = 1.161 * (density / target_density) ** (1 / 3) * diameter_m**0.78 * v**0.44 * g**-0.22 * math.sin(theta) ** (1 / 3)
-    d_final = 1.25 * d_tc if d_tc < 3200 else 1.17 * d_tc**1.13 / 3200**0.13
+    # Basit krater 1.25·D_tc; bu değer 3.2 km'yi aşarsa karmaşık krater formülü (Collins 2005, denk. 27)
+    d_final = 1.25 * d_tc if 1.25 * d_tc <= 3200 else 1.17 * d_tc**1.13 / 3200**0.13
     if airburst:
         d_final = 0.0
 
-    radii = [
-        dict(isim=name, km=r1 * energy_mt**exp, renk=color, aciklama=desc)
-        for name, r1, exp, color, desc in EFFECT_RADII_1MT
-    ]
+    # Nükleer ölçekleme çok büyük enerjilerde geçerliliğini yitirir; yarıçapı Dünya'nın
+    # yarı çevresiyle (karşı kutup noktası) sınırlarız -> "küresel etki".
+    radii = []
+    for name, r1, exp, color, desc in EFFECT_RADII_1MT:
+        km = r1 * energy_mt**exp
+        capped = km > MAX_EFFECT_RADIUS_KM
+        radii.append(dict(isim=name, km=min(km, MAX_EFFECT_RADIUS_KM), renk=color,
+                          aciklama=desc + (" (küresel etki – tüm gezegen)" if capped else ""),
+                          sinirlandi=capped))
     return dict(
         kutle_kg=mass, enerji_j=energy_j, enerji_mt=energy_mt,
         hirosima_kati=energy_mt / ENERGY_REFERENCES["Hiroşima atom bombası (1945)"],
         havada_patlama=airburst, krater_m=d_final, krater_derinlik_m=d_final / 5,
         yaricaplar=sorted(radii, key=lambda r: r["km"], reverse=True),
+        kuresel=any(r["sinirlandi"] for r in radii),
     )
 
 

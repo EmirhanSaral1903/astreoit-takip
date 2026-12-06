@@ -107,6 +107,11 @@ def parse_feed(raw: dict) -> pd.DataFrame:
             for approach in neo.get("close_approach_data", []):
                 d_min_m = float(m.get("estimated_diameter_min", 0))
                 d_max_m = float(m.get("estimated_diameter_max", 0))
+                try:
+                    miss, vel = approach["miss_distance"], approach["relative_velocity"]
+                    float(miss["kilometers"]), float(vel["kilometers_per_second"])
+                except (KeyError, TypeError, ValueError):
+                    continue  # eksik/bozuk kayıt: tüm tabloyu düşürmek yerine atla
                 rows.append(
                     {
                         "id": neo.get("id"),

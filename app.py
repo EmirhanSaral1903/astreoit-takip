@@ -10,6 +10,7 @@ Asteroit Takip Paneli - Streamlit + Plotly ile interaktif kontrol paneli.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -125,7 +126,7 @@ if source == "NASA API (canlı)":
         st.sidebar.warning("Lütfen başlangıç ve bitiş tarihini seçin.")
         st.stop()
 
-    if (end_date - start_date).days > 30:
+    if (end_date - start_date).days >= 30:  # başlangıç ve bitiş dahil en fazla 30 gün
         st.sidebar.error("En fazla 30 günlük aralık seçebilirsiniz.")
         st.stop()
 
@@ -144,7 +145,13 @@ else:
     if uploaded is None:
         st.info("Kenar çubuğundan bir JSON dosyası yükleyin (örn. data/ klasöründe kaydedilenler).")
         st.stop()
-    raw = load_json(uploaded)
+    try:
+        raw = load_json(uploaded)
+        if not isinstance(raw, dict) or "near_earth_objects" not in raw:
+            raise ValueError("Dosyada 'near_earth_objects' alanı yok; NeoWs feed JSON'u değil.")
+    except (ValueError, UnicodeDecodeError) as err:  # JSONDecodeError da ValueError'dır
+        st.error(f"🚫 JSON dosyası okunamadı: {err}")
+        st.stop()
 
 df = parse_feed(raw)
 if df.empty:
@@ -163,10 +170,9 @@ d_range = st.sidebar.slider(
     "Ortalama çap (metre)", min_value=0.0, max_value=round(max_d + 1, 0),
     value=(0.0, round(max_d + 1, 0)),
 )
-max_ld = st.sidebar.slider(
-    "Maksimum mesafe (Ay mesafesi, LD)", 1.0, float(df["mesafe_ay"].max().round() + 1),
-    float(df["mesafe_ay"].max().round() + 1),
-)
+# Üst sınır en az 2.0 olmalı; aksi halde (tüm cisimler < 0.5 LD) min == max olur ve slider çöker.
+ld_upper = float(max(math.ceil(df["mesafe_ay"].max()), 1) + 1)
+max_ld = st.sidebar.slider("Maksimum mesafe (Ay mesafesi, LD)", 1.0, ld_upper, ld_upper)
 sort_col_label = st.sidebar.selectbox(
     "Sıralama ölçütü",
     ["Çap (büyükten küçüğe)", "Mesafe (yakından uzağa)", "Hız (hızlıdan yavaşa)", "Tarih",
@@ -325,8 +331,12 @@ with tab_3d:
     picks = st.multiselect("Asteroit seç (en fazla 5)", fdf["isim"].unique(), default=default_pick,
                            max_selections=5)
     show_jup = st.checkbox("Jüpiter'i de göster (ölçek büyür)")
+    # Streamlit her yenilemede tüm sekmeleri çalıştırır; bu sekme açılmasa bile API'ye istek
+    # gitmesin diye yörüngeler yalnızca kullanıcı isteyince çekilir (DEMO_KEY limitini korur).
+    load_orbits = st.toggle("🛰️ Seçili asteroitlerin yörüngelerini NASA'dan yükle",
+                            help="Her asteroit için 1 API isteği atar (sonuç 1 gün önbelleklenir).")
     asteroids_3d = []
-    for name in picks:
+    for name in (picks if load_orbits else []):
         r = fdf[fdf["isim"] == name].iloc[0]
         try:
             with st.spinner(f"{name} yörüngesi çekiliyor..."):
@@ -383,6 +393,10 @@ with tab_impact:
     if eff["havada_patlama"]:
         st.warning("Bu boyuttaki bir cisim büyük olasılıkla atmosferde parçalanıp **havada patlar** "
                    "(Çelyabinsk 2013 ve Tunguska 1908 gibi). Şok dalgası yine de geniş alanda hasar yapar.")
+    if eff["kuresel"]:
+        st.error("🌍 Bu enerji **küresel ölçekte** bir felakettir: bazı etki halkaları tüm gezegeni kaplar. "
+                 "Bu büyüklükte basit patlama formülleri geçerliliğini yitirir; halkalar Dünya'nın "
+                 "yarı çevresiyle (~20.000 km) sınırlandı.")
 
     lat, lon = hs.CITIES[city]
     mcol, rcol = st.columns([3, 2])
