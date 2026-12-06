@@ -317,13 +317,17 @@ with tab2:
 
 # --- Sekme: Radar ---
 with tab_radar:
-    st.subheader("🎯 Asteroit radarı")
-    st.plotly_chart(gr.radar_figure(fdf), width="stretch")
-    st.caption(
-        "Dünya merkezde. Merkeze uzaklık = Dünya'ya mesafe (Ay mesafesi, logaritmik). Kesikli halka Ay'ın "
-        "yörüngesidir; halkanın içindekiler Ay'dan daha yakından geçer. Nokta boyutu = çap. "
-        "NeoWs yön bilgisi vermediği için açılar temsilidir. ▶ Oynat ile günleri tek tek izle."
-    )
+    st.subheader("🎯 Asteroit radarı – zaman kadranı")
+    r1, r2, r3 = st.columns(3)
+    r1.markdown("**🕐 Açı = zaman**  \nÇember seçili tarih aralığıdır; tepeden başlar, saat yönünde ilerler. "
+                "Kenardaki etiketler günleri gösterir.")
+    r2.markdown("**📏 Merkeze uzaklık = mesafe**  \nDünya merkezde. Kesikli halka Ay'ın uzaklığı; "
+                "her halka 10 kat daha uzak (logaritmik).")
+    r3.markdown("**▶ Oynat**  \nTarama çizgisi dönemi ~10 saniyede tarar; o an geçen asteroit parlar ve "
+                "adı belirir. Kırmızı = potansiyel tehlikeli.")
+    st.plotly_chart(gr.radar_figure(fdf), width="stretch", config={"displayModeBar": False})
+    st.caption("Nokta boyutu asteroidin çapını gösterir. Üzerine gelince ayrıntılar görünür. "
+               "Alttaki kaydırıcıyla istediğin ana gidebilirsin.")
 
 # --- Sekme: 3D Güneş Sistemi ---
 with tab_3d:

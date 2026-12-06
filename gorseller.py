@@ -42,74 +42,178 @@ def _hover(df: pd.DataFrame) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 1) RADAR EKRANI (animasyonlu)
+# 1) RADAR EKRANI: ZAMAN KADRANI (animasyonlu)
 # ---------------------------------------------------------------------------
-def radar_figure(df: pd.DataFrame) -> go.Figure:
+RADAR_BG = "#04170c"
+RADAR_RING = "#1e8449"
+RADAR_TEXT = "#7dcea0"
+RADAR_SWEEP = "46,204,113"
+
+
+def _approach_time(df: pd.DataFrame) -> pd.Series:
+    """Yaklaşmanın tam zamanı ('2026-Nov-08 12:34'); yoksa günün ortası."""
+    full = pd.to_datetime(df["tam_zaman"], format="%Y-%b-%d %H:%M", errors="coerce")
+    return full.fillna(df["tarih"] + pd.Timedelta(hours=12))
+
+
+def _xy(r, deg):
+    """Kutupsal (r, açı) -> düzlem (x, y). Açı tepeden (12 yönü) saat yönünde ölçülür."""
+    rad = np.radians(np.asarray(deg, dtype=float))
+    r = np.asarray(r, dtype=float)
+    return r * np.sin(rad), r * np.cos(rad)
+
+
+def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
     """
-    Dünya merkezde; asteroitler Dünya'ya olan uzaklıklarına (LD, log ölçek) göre dizilir.
-    NeoWs yön bilgisi vermediği için açı temsilidir (her asteroide sabit bir açı atanır).
-    Alt kısımdaki kaydırıcı / ▶ ile günler arasında gezilir.
+    Zaman kadranı: Dünya merkezde, merkeze uzaklık = Dünya'ya mesafe (LD, logaritmik).
+    Açı = geçiş zamanı; çemberin tamamı seçili tarih aralığıdır (saat gibi, tepeden saat yönünde).
+    ▶ Oynat ile tarama çizgisi döner; o an geçen asteroitler parlar ve adları görünür.
+
+    Not: Kutupsal (Scatterpolar) grafikler her karede baştan çizildiği için animasyon yavaştı.
+    Bu yüzden radar düz x-y koordinatlarında çizilir; Plotly bu izleri yeniden çizmeden canlandırır.
     """
     df = df.copy()
-    df["aci"] = (df["id"].astype(int) * 137.508) % 360  # altın açı -> eşit dağılım
-    df["boy"] = _marker_sizes(df["cap_ort_m"])
-    df["renk"] = df["tehlikeli"].map(HAZARD_COLORS)
-    df["gun"] = df["tarih"].dt.strftime("%d.%m.%Y")
-    r_max = max(df["mesafe_ay"].max() * 1.3, 2)
+    df["zaman"] = _approach_time(df)
+    t0 = df["tarih"].min().normalize()
+    t1 = df["tarih"].max().normalize() + pd.Timedelta(days=1)
+    span = (t1 - t0).total_seconds()
+    df["aci"] = (df["zaman"] - t0).dt.total_seconds() / span * 360
 
-    def asteroid_trace(sub: pd.DataFrame) -> go.Scatterpolar:
-        return go.Scatterpolar(
-            r=sub["mesafe_ay"], theta=sub["aci"], mode="markers+text",
-            text=sub["isim"].where(sub["cap_ort_m"] >= sub["cap_ort_m"].quantile(0.8), ""),
-            textposition="top center", textfont=dict(size=10, color="#cfd8e3"),
-            marker=dict(size=sub["boy"], color=sub["renk"], line=dict(width=1, color="white"), opacity=0.9),
-            hovertext=_hover(sub), hoverinfo="text", name="Asteroitler",
+    # Yarıçap: log10(LD) merkezden kaydırılmış. Ay halkası (1 LD) her zaman görünsün diye alt sınır <= 0.5 LD.
+    lo = min(float(df["mesafe_ay"].min()) * 0.4, 0.5)
+    hi = float(df["mesafe_ay"].max()) * 1.4
+    L0 = np.log10(lo)
+    R = np.log10(hi) - L0
+
+    def rr(ld):
+        return np.log10(ld) - L0
+
+    df["x"], df["y"] = _xy(rr(df["mesafe_ay"]), df["aci"])
+    df["boy"] = _marker_sizes(df["cap_ort_m"], 6, 24)
+    df["renk"] = df["tehlikeli"].map(HAZARD_COLORS)
+    df["hover"] = _hover_tr(df)
+
+    circle = np.linspace(0, 360, 241)
+
+    def ring(r):
+        x, y = _xy(np.full(circle.shape, r), circle)
+        return [*x, None], [*y, None]
+
+    fig = go.Figure()
+    # Radar zemini
+    fig.add_shape(type="circle", x0=-R, x1=R, y0=-R, y1=R, fillcolor=RADAR_BG,
+                  line=dict(color=RADAR_RING, width=2), layer="below")
+
+    # --- Mesafe halkaları (yalnızca 1 / 10 / 100 / 1000 LD), tek iz ---
+    rx, ry, lx, ly, lt = [], [], [], [], []
+    for ld in (10, 100, 1000):
+        if lo < ld < hi * 0.97:
+            x, y = ring(rr(ld))
+            rx += x; ry += y
+            lx.append(0); ly.append(rr(ld)); lt.append(f"{ld} LD")
+    fig.add_trace(go.Scatter(x=rx, y=ry, mode="lines", line=dict(color=RADAR_RING, width=1), hoverinfo="skip"))
+    mx, my = ring(rr(1))
+    fig.add_trace(go.Scatter(x=mx, y=my, mode="lines", line=dict(color="#bdc3c7", width=1, dash="dash"),
+                             hoverinfo="skip"))
+    lx.append(0); ly.append(rr(1)); lt.append("Ay")
+    fig.add_trace(go.Scatter(x=lx, y=ly, mode="text", text=lt, textposition="top right",
+                             textfont=dict(size=10, color=RADAR_TEXT), hoverinfo="skip"))
+
+    # --- Gün dilimleri: ince ışınlar (tek iz) ve dış kenarda gün adları ---
+    days = pd.date_range(t0, t1 - pd.Timedelta(days=1), freq="D")
+    n = len(days)
+    sx, sy = [], []
+    for i in range(n):
+        x, y = _xy([rr(lo * 1.6), R], [i * 360 / n] * 2)
+        sx += [*x, None]; sy += [*y, None]
+    fig.add_trace(go.Scatter(x=sx, y=sy, mode="lines", line=dict(color="rgba(30,132,73,0.35)", width=1),
+                             hoverinfo="skip"))
+    step = max(1, int(np.ceil(n / 12)))
+    lab_idx = list(range(0, n, step))
+    dx, dy = _xy([R * 1.09] * len(lab_idx), [(i + 0.5) * 360 / n for i in lab_idx])
+    fig.add_trace(go.Scatter(x=dx, y=dy, mode="text", text=[tr_tarih(days[i], True) for i in lab_idx],
+                             textfont=dict(size=11, color=RADAR_TEXT), hoverinfo="skip"))
+
+    # --- Dünya ---
+    fig.add_trace(go.Scatter(x=[0], y=[0], mode="markers+text", text=["Dünya"], textposition="bottom center",
+                             textfont=dict(size=11, color="#e8ecf5"),
+                             marker=dict(size=16, color="#3fa7ff", line=dict(width=2, color="#9fd3ff")),
+                             hoverinfo="skip"))
+    n_static = len(fig.data)
+
+    # --- Dinamik izler: [kama, tarama çizgisi, tüm asteroitler, geçilenler, parlayanlar] ---
+    def wedge(a=None):
+        if a is None:
+            return go.Scatter(x=[0], y=[0], mode="lines", fill="toself", line=dict(width=0),
+                              fillcolor=f"rgba({RADAR_SWEEP},0.16)", hoverinfo="skip")
+        x, y = _xy([R] * 15, np.linspace(a - 28, a, 15))
+        return go.Scatter(x=[0, *x, 0], y=[0, *y, 0], mode="lines", fill="toself", line=dict(width=0),
+                          fillcolor=f"rgba({RADAR_SWEEP},0.16)", hoverinfo="skip")
+
+    def sweep(a=None):
+        x, y = ([0, 0], [0, 0]) if a is None else _xy([0, R], [a, a])
+        return go.Scatter(x=list(x), y=list(y), mode="lines", line=dict(color=f"rgb({RADAR_SWEEP})", width=2),
+                          hoverinfo="skip")
+
+    def dots(sub, opacity, labels=None, scale=1.0, glow=False):
+        return go.Scatter(
+            x=sub["x"], y=sub["y"], mode="markers+text",
+            text=labels if labels is not None else [""] * len(sub),
+            textposition="top center", textfont=dict(size=11, color="#ffffff" if glow else "#cfd8e3"),
+            marker=dict(size=sub["boy"] * scale, color=sub["renk"], opacity=opacity,
+                        line=dict(width=2 if glow else 1, color="#ffffff" if glow else "rgba(255,255,255,0.6)")),
+            hovertext=sub["hover"], hoverinfo="text",
         )
 
-    theta = np.linspace(0, 360, 181)
-    static = [
-        # Radar halkaları için tarama efekti (dekoratif yeşil koni)
-        go.Scatterpolar(r=[0.1, r_max, r_max, 0.1], theta=[0, 0, 25, 25], fill="toself",
-                        fillcolor="rgba(46,204,113,0.10)", line=dict(width=0), hoverinfo="skip", showlegend=False),
-        go.Scatterpolar(r=np.ones_like(theta), theta=theta, mode="lines", name="Ay'ın yörüngesi (1 LD)",
-                        line=dict(color="#bdc3c7", dash="dot"), hoverinfo="name"),
-        go.Scatterpolar(r=[0.1], theta=[0], mode="markers+text", text=["🌍"], textfont=dict(size=26),
-                        marker=dict(size=1, color="rgba(0,0,0,0)"), name="Dünya", hoverinfo="name", showlegend=False),
-    ]
-    fig = go.Figure(data=static + [asteroid_trace(df)])
-    asteroid_idx = len(static)
+    empty = df.iloc[0:0]
+    closest = set(df.nsmallest(3, "mesafe_ay").index)
+    all_labels = [df.at[i, "isim"] if i in closest else "" for i in df.index]
+    initial = [wedge(), sweep(), dots(df, 0.9, all_labels), dots(empty, 0.6), dots(empty, 1, [], 1.6, True)]
+    for tr in initial:
+        fig.add_trace(tr)
+    dyn = list(range(n_static, n_static + len(initial)))
 
-    days = sorted(df["tarih"].unique())
-    labels = ["Tümü"] + [pd.Timestamp(d).strftime("%d.%m.%Y") for d in days]
-    frames = [go.Frame(data=[asteroid_trace(df)], traces=[asteroid_idx], name="Tümü")]
-    for d, lab in zip(days, labels[1:]):
-        frames.append(go.Frame(data=[asteroid_trace(df[df["tarih"] == d])], traces=[asteroid_idx], name=lab))
+    win = 360 / n_frames * 1.5  # parlama penceresi (derece)
+    frames = [go.Frame(data=initial, traces=dyn, name="Tümü")]
+    for k in range(n_frames):
+        a = (k + 1) * 360 / n_frames
+        passed = df[df["aci"] <= a - win]
+        glow = df[(df["aci"] > a - win) & (df["aci"] <= a)]
+        glow_lbl = [f"{r.isim} · {tr_sayi(r.mesafe_ay, 1)} LD" for r in glow.itertuples()]
+        when = t0 + pd.Timedelta(seconds=a / 360 * span - 1)  # son kare "ertesi gün 00:00" olmasın
+        frames.append(go.Frame(
+            data=[wedge(a), sweep(a), dots(df, 0.18), dots(passed, 0.6), dots(glow, 1, glow_lbl, 1.6, True)],
+            traces=dyn, name=f"{tr_tarih(when, True)} {when:%H}:00"))
     fig.frames = frames
+    names = [f.name for f in frames]
 
+    play = dict(frame=dict(duration=140, redraw=False), fromcurrent=True, transition=dict(duration=0),
+                mode="immediate")
+    jump = dict(frame=dict(duration=0, redraw=False), transition=dict(duration=0), mode="immediate")
+    lim = R * 1.2
     fig.update_layout(
-        polar=dict(
-            bgcolor="#06210f",
-            radialaxis=dict(type="log", range=[-1, np.log10(r_max)], gridcolor="#1e8449",
-                            tickfont=dict(color="#7dcea0"), title=dict(text="LD")),
-            angularaxis=dict(gridcolor="#1e8449", showticklabels=False),
-        ),
-        showlegend=True, legend=dict(orientation="h", y=-0.05),
+        xaxis=dict(visible=False, range=[-lim, lim]),
+        yaxis=dict(visible=False, range=[-lim, lim], scaleanchor="x", scaleratio=1),
+        showlegend=False, hovermode="closest",
         updatemenus=[dict(
-            type="buttons", direction="left", x=0.0, y=1.08, showactive=False,
+            type="buttons", direction="left", x=0, y=1.07, xanchor="left", showactive=False,
+            bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"),
             buttons=[
-                dict(label="▶ Oynat", method="animate",
-                     args=[labels[1:], dict(frame=dict(duration=900, redraw=True), fromcurrent=False, transition=dict(duration=300))]),
-                dict(label="⏸ Durdur", method="animate",
-                     args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")]),
+                dict(label="▶ Oynat", method="animate", args=[names[1:], play]),
+                dict(label="⏸ Durdur", method="animate", args=[[None], jump]),
+                dict(label="↺ Tümünü göster", method="animate", args=[["Tümü"], jump]),
             ],
         )],
         sliders=[dict(
-            active=0, y=-0.02, currentvalue=dict(prefix="Gün: ", font=dict(color="#7dcea0")),
-            steps=[dict(label=lab, method="animate",
-                        args=[[lab], dict(frame=dict(duration=0, redraw=True), mode="immediate")]) for lab in labels],
+            active=0, y=0, len=1, pad=dict(t=10), ticklen=0, font=dict(color="rgba(0,0,0,0)", size=1),
+            currentvalue=dict(prefix="Zaman: ", font=dict(color=RADAR_TEXT, size=13)),
+            bgcolor=RADAR_RING, activebgcolor="#2ecc71", bordercolor=RADAR_RING,
+            steps=[dict(label=nm, method="animate", args=[[nm], jump]) for nm in names],
         )],
     )
-    return _dark(fig, 720)
+    fig = _dark(fig, 760)
+    fig.update_layout(margin=dict(l=10, r=10, t=60, b=10))
+    return fig
 
 
 # ---------------------------------------------------------------------------
@@ -473,8 +577,7 @@ def approach_calendar(df: pd.DataFrame) -> go.Figure:
     """Günler yatayda, mesafe dikeyde (log); yakınlık bölgeleri renkli."""
     df = df.copy()
     # Gün içindeki tam saati kullan -> aynı gündeki noktalar yatayda biraz ayrılır
-    full = pd.to_datetime(df["tam_zaman"], format="%Y-%b-%d %H:%M", errors="coerce")
-    df["zaman"] = full.fillna(df["tarih"] + pd.Timedelta(hours=12))
+    df["zaman"] = _approach_time(df)
     df["boy"] = _marker_sizes(df["cap_ort_m"], 7, 32)
     y_lo = min(float(df["mesafe_ay"].min()) * 0.6, 0.5)
     y_hi = max(float(df["mesafe_ay"].max()) * 1.6, 20)
