@@ -13,8 +13,8 @@ yörüngelerini 3 boyutlu gösteren ve çarpma senaryolarını simüle eden inte
 | 🪐 3D Güneş Sistemi | Kepler denklemiyle gerçek yörüngeler ve bugünkü konumlar |
 | 💥 Çarpma Simülatörü | Enerji, krater çapı ve hasar halkaları harita üzerinde (Collins vd. 2005) |
 | ⚠️ Risk Analizi | Parçalarına ayrılmış eğitsel dikkat puanı, NASA'nın PHA ölçütleriyle tehlike haritası ve NASA/JPL Sentry'den gerçek çarpma olasılıkları (Torino/Palermo) |
-| 📊 İstatistikler | Günlük sayı, tehlike oranı, çap dağılımı |
-| 📋 Veri Tablosu | Filtrelenebilir tablo, CSV/JSON indirme, asteroit detayı ve tüm yaklaşma geçmişi |
+| 📊 İstatistikler | Dönem özeti ve rekorlar, boyut sınıfları ve hız dağılımı, NASA/JPL verisiyle son 12 ayda Ay'dan yakın geçenler |
+| 📋 Veri Tablosu | Arama ve hızlı filtreli tablo, Türkçe Excel uyumlu CSV, asteroit kimlik kartı (yörünge bilgisiyle) ve 1900–2200 yaklaşma geçmişi (anahtarsız) |
 
 Ayrıca NASA'nın **Günün Astronomi Fotoğrafı (APOD)** da gösterilir.
 

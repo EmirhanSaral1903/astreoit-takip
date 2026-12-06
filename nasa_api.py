@@ -351,13 +351,17 @@ def diameter_from_h(h, albedo: float = 0.14):
     return 1329 / albedo**0.5 * 10 ** (-pd.to_numeric(h, errors="coerce") / 5) * 1000
 
 
-def fetch_cad(start: date, end: date, dist_max_ld: float = 1.0, timeout: int = 30) -> pd.DataFrame:
+def fetch_cad(start: date, end: date, dist_max_ld: float = 1.0, spk: str | None = None,
+              timeout: int = 30) -> pd.DataFrame:
     """
     NASA/JPL yakın geçiş veritabanından [start, end] arasında Dünya'ya dist_max_ld Ay mesafesinden
     yakın geçen tüm cisimleri döndürür (geçmiş ve gelecek tarihler için çalışır).
+    spk verilirse yalnızca o cismin (NeoWs id'si = SPK-ID) geçişleri döner.
     """
     params = {"date-min": start.isoformat(), "date-max": end.isoformat(), "dist-max": f"{dist_max_ld}LD",
               "diameter": "true", "fullname": "true", "sort": "date"}
+    if spk:
+        params["spk"] = str(spk)
     try:
         response = requests.get(CAD_URL, params=params, timeout=timeout)
     except requests.RequestException as exc:
@@ -379,3 +383,31 @@ def fetch_cad(start: date, end: date, dist_max_ld: float = 1.0, timeout: int = 3
     measured = pd.to_numeric(raw["diameter"], errors="coerce") * 1000
     df["cap_m"] = measured.fillna(diameter_from_h(df["H"]))
     return df[cols]
+
+
+def history_from_cad(spk: str, timeout: int = 30) -> pd.DataFrame:
+    """Bir asteroidin 1900-2200 arası tüm Dünya yakın geçişleri (0,2 AU ≈ 78 LD içinde), anahtarsız."""
+    return fetch_cad(date(1900, 1, 1), date(2200, 1, 1), 0.2 / LD_AU, spk=spk, timeout=timeout)
+
+
+# ---------------------------------------------------------------------------
+# 9) DIŞA AKTARMA
+# ---------------------------------------------------------------------------
+EXPORT_COLUMNS = {
+    "isim": "İsim", "tarih": "Yaklaşma tarihi", "cap_min_m": "En küçük çap (m)", "cap_max_m": "En büyük çap (m)",
+    "cap_ort_m": "Ortalama çap (m)", "mesafe_km": "Mesafe (km)", "mesafe_ay": "Mesafe (Ay mesafesi)",
+    "hiz_kms": "Hız (km/s)", "parlaklik_H": "Mutlak parlaklık (H)", "tehlikeli": "Potansiyel tehlikeli",
+    "sentry": "Sentry nesnesi", "risk": "Dikkat puanı", "jpl_url": "JPL bağlantısı",
+}
+
+
+def to_excel_csv(df: pd.DataFrame) -> bytes:
+    """Türkçe Excel'de doğrudan açılan CSV: ';' ayraç, virgüllü ondalık, Türkçe başlıklar, UTF-8 BOM."""
+    cols = [c for c in EXPORT_COLUMNS if c in df.columns]
+    out = df[cols].rename(columns=EXPORT_COLUMNS).copy()
+    for c in ("Potansiyel tehlikeli", "Sentry nesnesi"):
+        if c in out:
+            out[c] = out[c].map({True: "Evet", False: "Hayır"})
+    if "Yaklaşma tarihi" in out:
+        out["Yaklaşma tarihi"] = pd.to_datetime(out["Yaklaşma tarihi"]).dt.strftime("%d.%m.%Y")
+    return out.to_csv(index=False, sep=";", decimal=",", float_format="%.2f").encode("utf-8-sig")

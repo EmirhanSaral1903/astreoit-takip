@@ -137,6 +137,28 @@ class IstatistikTest(unittest.TestCase):
         self.assertIn("53 asteroit", lines[0])
         self.assertTrue(any("potansiyel tehlikeli" in s for s in lines))
 
+    def test_sure_metni(self):
+        self.assertEqual(hs.time_until_text("2026-12-06", "2034-07-12"), "7 yıl 7 ay")
+        self.assertEqual(hs.time_until_text("2026-12-06", "2027-02-10"), "2 ay")
+        self.assertEqual(hs.time_until_text("2026-12-06", "2026-12-20"), "14 gün")
+
+    def test_gecmis_ozeti(self):
+        import pandas as pd
+        hist = pd.DataFrame({"tarih": pd.to_datetime(["1990-01-01", "2026-11-14", "2034-07-12", "2097-11-11"]),
+                             "mesafe_ay": [40.0, 64.7, 50.5, 10.1]})
+        s = hs.history_summary(hist, "2026-12-06", "2026-11-14")
+        self.assertEqual((s["gecmis"], s["gelecek"]), (2, 2))
+        self.assertEqual(s["sonraki"]["tarih"].year, 2034)
+        self.assertEqual(s["en_yakin"]["tarih"].year, 2097)
+
+    def test_excel_csv(self):
+        self.df["risk"] = hs.risk_score(self.df["cap_ort_m"], self.df["mesafe_ay"], self.df["hiz_kms"],
+                                        self.df["tehlikeli"])
+        text = na.to_excel_csv(self.df).decode("utf-8-sig")
+        header, first = text.splitlines()[:2]
+        self.assertTrue(header.startswith("İsim;Yaklaşma tarihi;"))
+        self.assertIn(",", first.split(";")[4])  # virgüllü ondalık
+
     def test_h_den_cap(self):
         self.assertAlmostEqual(float(na.diameter_from_h(22)), 140, delta=10)
 

@@ -1133,3 +1133,102 @@ def cad_list_html(cad: pd.DataFrame, n: int = 5, by: str = "mesafe_ay") -> str:
             f"<div style='color:#8a94b3;font-size:.8em'>{tr_sayi(r.mesafe_ay, 3)} LD</div></div></div>")
     return ("<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:6px 16px'>"
             + "".join(rows) + "</div>")
+
+
+# ---------------------------------------------------------------------------
+# 10) VERİ TABLOSU: KİMLİK KARTI VE YAKLAŞMA GEÇMİŞİ
+# ---------------------------------------------------------------------------
+def _badge(text: str, color: str) -> str:
+    return (f"<span style='background:{_rgba(color, 0.18)};color:{color};border:1px solid {_rgba(color, 0.45)};"
+            f"padding:2px 10px;border-radius:999px;font-size:.82em;margin-right:6px;white-space:nowrap'>{text}</span>")
+
+
+def id_card_html(row, orbit: dict | None = None) -> str:
+    """Seçilen asteroidin kimlik kartı (rozetler + temel bilgiler + yörünge)."""
+    badges = []
+    if row["tehlikeli"]:
+        badges.append(_badge("⚠️ Potansiyel tehlikeli", "#e74c3c"))
+    else:
+        badges.append(_badge("✅ Tehlikesiz", "#2ecc71"))
+    if row.get("sentry"):
+        badges.append(_badge("🛰️ Sentry izleme listesinde", "#f1c40f"))
+    if orbit and orbit.get("sinif"):
+        badges.append(_badge(f"🪐 {orbit['sinif']}", "#bb8fce"))
+    badges.append(_badge(f"📏 {hs.size_class(row['cap_ort_m'])} sınıfı", "#5dade2"))
+    label, color = hs.risk_level(row["risk"])
+    badges.append(_badge(f"Dikkat {row['risk']:.0f}/100", color))
+
+    def stat(title, value, sub=""):
+        return (f"<div><div style='color:#8a94b3;font-size:.8em'>{title}</div>"
+                f"<div style='color:#e8ecf5;font-weight:600;font-size:1.1em'>{value}</div>"
+                f"<div style='color:#8a94b3;font-size:.8em'>{sub}</div></div>")
+
+    when = row["tam_zaman"] or ""
+    stats = [
+        stat("Tahmini çap", f"{tr_sayi(row['cap_min_m'])}–{tr_sayi(row['cap_max_m'])} m",
+             f"ortalama ~{tr_sayi(row['cap_ort_m'])} m"),
+        stat("Bu geçişteki mesafe", f"{tr_sayi(row['mesafe_ay'], 2)} LD", f"{tr_sayi(row['mesafe_km'])} km"),
+        stat("Hız", f"{tr_sayi(row['hiz_kms'], 1)} km/s", f"{tr_sayi(row['hiz_kmh'])} km/sa"),
+        stat("Yaklaşma", f"{tr_tarih(row['tarih'])} {pd.Timestamp(row['tarih']).year}",
+             GUNLER[pd.Timestamp(row["tarih"]).weekday()] + (f" · {when.split(' ')[-1]}" if " " in when else "")),
+        stat("Mutlak parlaklık (H)", tr_sayi(row["parlaklik_H"], 1), "küçük H = büyük cisim"),
+    ]
+    if orbit:
+        per = orbit.get("periyot_gun")
+        stats.append(stat("Güneş etrafında bir tur", f"{tr_sayi(per / 365.25, 2)} yıl" if per else "-",
+                          f"{tr_sayi(per)} gün" if per else ""))
+        if orbit.get("moid_au") is not None:
+            moid_ld = orbit["moid_au"] * hs.AU_KM / hs.LD_KM
+            stats.append(stat("MOID (yörüngeler arası en kısa mesafe)", f"{tr_sayi(orbit['moid_au'], 4)} AU",
+                              f"≈ {tr_sayi(moid_ld, 1)} LD"))
+        if orbit.get("gunberi_au") is not None:
+            stats.append(stat("Güneş'e en yakın / en uzak", f"{tr_sayi(orbit['gunberi_au'], 2)} / "
+                              f"{tr_sayi(orbit['gunote_au'], 2)} AU", "Dünya = 1 AU"))
+    return (
+        "<div style='background:#161c33;border:1px solid #2c3566;border-radius:14px;padding:16px 20px'>"
+        f"<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap'>"
+        f"<div style='font-size:1.5em;font-weight:700;color:#e8ecf5'>☄️ {row['isim']}</div>"
+        f"<a href='{row['jpl_url']}' target='_blank' style='margin-left:auto;color:#5dade2;font-size:.9em'>"
+        "NASA JPL sayfası ↗</a></div>"
+        f"<div style='margin:10px 0 14px;line-height:2'>{''.join(badges)}</div>"
+        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px'>"
+        + "".join(stats) + "</div></div>")
+
+
+def history_timeline(hist: pd.DataFrame, name: str, current_date=None) -> go.Figure:
+    """1900-2200 arası tüm Dünya yakın geçişleri: geçmiş gri, gelecek mavi, en yakını halkalı, bugün çizgili."""
+    today = pd.Timestamp.today().normalize()
+    past = hist["tarih"] < today
+    fig = go.Figure()
+    for mask, label, color in [(past, "Geçmiş", "#8a94b3"), (~past, "Gelecek", "#3fa7ff")]:
+        sub = hist[mask]
+        if sub.empty:
+            continue
+        fig.add_trace(go.Scatter(
+            x=sub["tarih"], y=sub["mesafe_ay"], mode="markers", name=label,
+            marker=dict(size=11, color=color, line=dict(color="#0b0f1e", width=1)),
+            hovertext=[f"{d.day} {AYLAR[d.month - 1]} {d.year}<br>{tr_sayi(m, 2)} LD ({tr_sayi(m * hs.LD_KM)} km)"
+                       f"<br>{tr_sayi(v, 1)} km/s" for d, m, v in zip(sub["tarih"], sub["mesafe_ay"], sub["hiz_kms"])],
+            hoverinfo="text"))
+    best = hist.loc[hist["mesafe_ay"].idxmin()]
+    fig.add_trace(go.Scatter(x=[best["tarih"]], y=[best["mesafe_ay"]], mode="markers+text",
+                             text=[f"en yakın: {best['tarih'].year}"], textposition="bottom center",
+                             textfont=dict(color="#ff6b6b"), hoverinfo="skip", showlegend=False,
+                             marker=dict(size=22, color="rgba(0,0,0,0)", line=dict(color="#ff6b6b", width=2))))
+    if current_date is not None:
+        cur = hist.iloc[(hist["tarih"] - pd.Timestamp(current_date)).abs().argsort()[:1]]
+        fig.add_trace(go.Scatter(x=cur["tarih"], y=cur["mesafe_ay"], mode="markers", hoverinfo="skip",
+                                 showlegend=False, marker=dict(size=20, color="rgba(0,0,0,0)",
+                                                               line=dict(color="#2ecc71", width=2))))
+    fig.add_vline(x=today, line=dict(color="#2ecc71", dash="dot", width=1.5))
+    fig.add_annotation(x=today, y=1, yref="paper", text="bugün", showarrow=False, xanchor="left",
+                       font=dict(color="#2ecc71"))
+    if hist["mesafe_ay"].min() < 3:
+        fig.add_hline(y=1, line=dict(color="#f5b041", dash="dash", width=1),
+                      annotation_text="Ay'ın uzaklığı", annotation_font_color="#f5b041")
+    fig.update_layout(title=f"{name}: 1900–2200 arası Dünya'ya yakın geçişleri",
+                      xaxis_title="Yıl", yaxis=dict(title="Mesafe (LD)", rangemode="tozero"),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig = _dark(fig, 420)
+    fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
+    return fig

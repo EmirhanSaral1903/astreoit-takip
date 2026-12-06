@@ -51,19 +51,18 @@ import gorseller as gr
 import hesaplamalar as hs
 from sehirler import SEHIRLER
 from nasa_api import (
-    SIZE_REFERENCES,
     NasaApiError,
     fetch_apod,
     fetch_cad,
+    history_from_cad,
     fetch_feed,
-    fetch_neo,
     fetch_sbdb,
     fetch_sentry,
     load_json,
     parse_feed,
-    parse_history,
     save_json,
     size_comparison,
+    to_excel_csv,
 )
 
 # ---------------------------------------------------------------------------
@@ -79,12 +78,6 @@ def get_data(start: date, end: date, api_key: str) -> dict:
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def get_neo(neo_id: str, api_key: str) -> dict:
-    """Tek asteroit sorgusunu 1 gün önbellekler."""
-    return fetch_neo(neo_id, api_key)
-
-
-@st.cache_data(ttl=86400, show_spinner=False)
 def get_sbdb(neo_id: str) -> dict:
     """JPL SBDB yörünge elemanları - anahtarsız, 1 gün önbellek."""
     return fetch_sbdb(neo_id)
@@ -94,6 +87,12 @@ def get_sbdb(neo_id: str) -> dict:
 def get_cad(start: date, end: date, dist_max_ld: float):
     """NASA/JPL yakın geçiş veritabanı - anahtarsız, 6 saat önbellek."""
     return fetch_cad(start, end, dist_max_ld)
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_history(spk: str):
+    """Bir asteroidin 1900-2200 Dünya yakın geçişleri (NASA/JPL, anahtarsız) - 1 gün önbellek."""
+    return history_from_cad(spk)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -273,11 +272,14 @@ m1, m2, m3, m4, m5 = st.columns(5)
 m1.metric("Toplam asteroit", fdf["id"].nunique())
 m2.metric("Potansiyel tehlikeli", int(fdf["tehlikeli"].sum()))
 biggest = fdf.loc[fdf["cap_ort_m"].idxmax()]
-m3.metric("En büyük (ort. çap)", f"{biggest['cap_ort_m']:,.0f} m", biggest["isim"])
+m3.metric("En büyük (ort. çap)", f"{gr.tr_sayi(biggest['cap_ort_m'])} m", biggest["isim"], delta_color="off",
+          delta_arrow="off")
 closest = fdf.loc[fdf["mesafe_km"].idxmin()]
-m4.metric("En yakın geçiş", f"{closest['mesafe_ay']:.2f} LD", closest["isim"])
+m4.metric("En yakın geçiş", f"{gr.tr_sayi(closest['mesafe_ay'], 2)} LD", closest["isim"], delta_color="off",
+          delta_arrow="off")
 fastest = fdf.loc[fdf["hiz_kms"].idxmax()]
-m5.metric("En hızlı", f"{fastest['hiz_kms']:.1f} km/s", fastest["isim"])
+m5.metric("En hızlı", f"{gr.tr_sayi(fastest['hiz_kms'], 1)} km/s", fastest["isim"], delta_color="off",
+          delta_arrow="off")
 
 # ---------------------------------------------------------------------------
 # SEKMELER
@@ -671,99 +673,118 @@ with tab3:
 
 # --- Sekme 4: Tablo + detay ---
 with tab4:
-    st.subheader("Asteroit listesi")
-    view = fdf[[
-        "isim", "tarih", "cap_min_m", "cap_max_m", "cap_ort_m", "mesafe_km", "mesafe_ay",
-        "hiz_kms", "tehlikeli", "jpl_url",
-    ]].rename(columns={
-        "isim": "İsim", "tarih": "Yaklaşma Tarihi", "cap_min_m": "Min Çap (m)",
-        "cap_max_m": "Maks Çap (m)", "cap_ort_m": "Ort. Çap (m)", "mesafe_km": "Mesafe (km)",
-        "mesafe_ay": "Mesafe (LD)", "hiz_kms": "Hız (km/s)", "tehlikeli": "Tehlikeli",
-        "jpl_url": "JPL Bağlantısı",
-    })
-    st.dataframe(
-        view, width="stretch", hide_index=True,
-        column_config={
-            "Yaklaşma Tarihi": st.column_config.DateColumn(format="DD.MM.YYYY"),
-            "Min Çap (m)": st.column_config.NumberColumn(format="%.1f"),
-            "Maks Çap (m)": st.column_config.NumberColumn(format="%.1f"),
-            "Ort. Çap (m)": st.column_config.NumberColumn(format="%.1f"),
-            "Mesafe (km)": st.column_config.NumberColumn(format="%.0f"),
-            "Mesafe (LD)": st.column_config.NumberColumn(format="%.2f"),
-            "Hız (km/s)": st.column_config.NumberColumn(format="%.2f"),
-            "JPL Bağlantısı": st.column_config.LinkColumn(display_text="Aç"),
-        },
-    )
+    st.subheader("📋 Asteroit listesi")
 
-    d1, d2 = st.columns(2)
-    d1.download_button("⬇️ CSV indir", fdf.to_csv(index=False).encode("utf-8"),
-                       "asteroitler.csv", "text/csv")
-    d2.download_button("⬇️ Ham JSON indir", json.dumps(raw, ensure_ascii=False, indent=2).encode("utf-8"),
-                       "neows_raw.json", "application/json")
+    # --- A) Akıllı tablo ---
+    QUICK = {
+        "Tümü": lambda d: d,
+        "⚠️ Tehlikeli": lambda d: d[d["tehlikeli"]],
+        "🛰️ Sentry": lambda d: d[d["sentry"].astype(bool)],
+        "🌕 Ay'dan yakın": lambda d: d[d["mesafe_ay"] < 1],
+        "🏔️ 1 km+": lambda d: d[d["cap_ort_m"] >= 1000],
+    }
+    f1, f2 = st.columns([3, 2])
+    with f1:
+        quick = st.segmented_control("Hızlı filtre", list(QUICK), default="Tümü", key="tbl_quick") or "Tümü"
+    with f2:
+        q = st.text_input("Ara", placeholder="İsim, örn. 2020 DR2", key="tbl_q")
+    tdf = QUICK[quick](fdf)
+    if q:
+        tdf = tdf[tdf["isim"].str.contains(q.strip(), case=False, regex=False)]
+    tdf = tdf.sort_values("risk", ascending=False)
 
-    st.markdown("---")
-    st.subheader("🔍 Asteroit detayı")
-    choice = st.selectbox("Bir asteroit seçin", fdf["isim"].unique())
+    if tdf.empty:
+        st.info("Bu filtreye uyan asteroit yok.")
+    else:
+        view = pd.DataFrame({
+            "İsim": tdf["isim"],
+            "Tarih": tdf["tarih"].dt.date,
+            "Çap (m)": tdf["cap_ort_m"].round(0),
+            "Boyut sınıfı": tdf["cap_ort_m"].map(hs.size_class),
+            "Mesafe (LD)": tdf["mesafe_ay"].round(2),
+            "Mesafe (km)": tdf["mesafe_km"].round(0),
+            "Hız (km/s)": tdf["hiz_kms"].round(1),
+            "Dikkat puanı": tdf["risk"].round(0),
+            "Durum": tdf["tehlikeli"].map({True: "⚠️ Tehlikeli", False: "—"})
+                     + tdf["sentry"].astype(bool).map({True: " · 🛰️", False: ""}),
+            "JPL": tdf["jpl_url"],
+        })
+        st.session_state["tbl_names"] = list(view["İsim"])
+
+        def _pick_from_table():
+            rows = st.session_state["tbl"].selection.rows
+            if rows:
+                st.session_state["detail_ast"] = st.session_state["tbl_names"][rows[0]]
+
+        st.dataframe(
+            view, width="stretch", hide_index=True, height=min(38 + 35 * len(view), 460),
+            on_select=_pick_from_table, selection_mode="single-row", key="tbl",
+            column_config={
+                "Tarih": st.column_config.DateColumn(format="DD.MM.YYYY"),
+                "Çap (m)": st.column_config.NumberColumn(format="localized", help="Ortalama tahmini çap"),
+                "Mesafe (LD)": st.column_config.NumberColumn(format="localized", help="1 LD = Ay'ın uzaklığı"),
+                "Mesafe (km)": st.column_config.NumberColumn(format="localized"),
+                "Hız (km/s)": st.column_config.NumberColumn(format="localized"),
+                "Dikkat puanı": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d",
+                                                                help="Eğitsel puan; Risk Analizi sekmesine bak"),
+                "JPL": st.column_config.LinkColumn(display_text="Aç ↗"),
+            },
+        )
+        st.caption(f"{len(view)} asteroit · Dikkat puanına göre sıralı; başlığa tıklayarak sıralamayı değiştir. "
+                   "Bir satırı seçince detayı aşağıda açılır.")
+
+        d1, d2, _ = st.columns([1, 1, 2])
+        d1.download_button("⬇️ Excel için CSV", to_excel_csv(tdf), "asteroitler.csv", "text/csv",
+                           help="Türkçe Excel'de doğrudan açılır (; ayraç, virgüllü ondalık).")
+        d2.download_button("⬇️ Ham JSON", json.dumps(raw, ensure_ascii=False, indent=2).encode("utf-8"),
+                           "neows_raw.json", "application/json")
+
+    # --- B) Kimlik kartı ---
+    st.markdown("#### 🪪 Asteroit kimlik kartı")
+    names = list(fdf.sort_values("risk", ascending=False)["isim"].unique())
+    if st.session_state.get("detail_ast") not in names:
+        st.session_state["detail_ast"] = names[0]
+    choice = st.selectbox("Asteroit seç (ya da tablodan bir satır seç)", names, key="detail_ast")
     row = fdf[fdf["isim"] == choice].iloc[0]
-    a, b, c = st.columns(3)
-    a.metric("Tahmini çap", f"{row['cap_min_m']:.0f} – {row['cap_max_m']:.0f} m")
-    b.metric("Mesafe", f"{row['mesafe_km']:,.0f} km", f"{row['mesafe_ay']:.2f} LD", delta_color="off")
-    c.metric("Hız", f"{row['hiz_kms']:.2f} km/s", f"{row['hiz_kmh']:,.0f} km/sa", delta_color="off")
-    st.write(
-        f"**Yaklaşma zamanı:** {row['tam_zaman'] or row['tarih'].strftime('%d.%m.%Y')}  \n"
-        f"**Mutlak parlaklık (H):** {row['parlaklik_H']}  \n"
-        f"**Potansiyel tehlikeli:** {'⚠️ Evet' if row['tehlikeli'] else '✅ Hayır'}  \n"
-        f"**Sentry (çarpma izleme) nesnesi:** {'Evet' if row['sentry'] else 'Hayır'}  \n"
-        f"**NASA JPL sayfası:** {row['jpl_url']}"
-    )
+    try:
+        orbit = get_sbdb(str(row["id"]))
+    except NasaApiError:
+        orbit = None
+    st.markdown(gr.id_card_html(row, orbit), unsafe_allow_html=True)
+    st.caption(f"Boyut olarak {size_comparison(row['cap_ort_m'])}. Yörünge bilgisi: NASA/JPL SBDB."
+               + ("" if orbit else " (Yörünge bilgisi şu an alınamadı.)"))
 
-    # --- Boyut kıyaslaması ---
-    st.markdown(f"#### 📐 Boyut kıyaslaması\nBu asteroit {size_comparison(row['cap_ort_m'])}.")
-    comp = pd.DataFrame(
-        [{"nesne": k, "boy_m": v, "tur": "Bilinen yapı"} for k, v in SIZE_REFERENCES.items()]
-        + [{"nesne": f"☄️ {row['isim']}", "boy_m": row["cap_ort_m"], "tur": "Asteroit"}]
-    ).sort_values("boy_m")
-    fig = px.bar(
-        comp, x="boy_m", y="nesne", orientation="h", color="tur",
-        color_discrete_map={"Bilinen yapı": "#7f8c8d", "Asteroit": "#f39c12"},
-        labels={"boy_m": "Boy / çap (metre)", "nesne": "", "tur": ""},
-    )
-    fig.update_layout(height=380)
-    st.plotly_chart(fig, width="stretch")
-
-    # --- Tüm yaklaşma geçmişi (lookup) ---
-    st.markdown("#### 🛰️ Tüm yaklaşma geçmişi")
-    if st.toggle("NASA'dan bu asteroidin geçmiş ve gelecek tüm yaklaşmalarını getir",
-                 help="Her asteroit için 1 ek API isteği atar (sonuç 1 gün önbelleklenir)."):
-        try:
-            with st.spinner("Asteroit kaydı çekiliyor..."):
-                neo = get_neo(str(row["id"]), api_key)
-        except NasaApiError as err:
-            st.error(f"🚫 {err}")
+    # --- C) Yaklaşma geçmişi ---
+    st.markdown("#### 🕰️ Yaklaşma geçmişi ve geleceği")
+    try:
+        with st.spinner("NASA/JPL'den yakın geçiş kayıtları alınıyor..."):
+            hist = get_history(str(row["id"]))
+    except NasaApiError as err:
+        st.warning(f"Yakın geçiş kayıtları alınamadı: {err}")
+        hist = None
+    if hist is not None and not hist.empty:
+        hsum = hs.history_summary(hist, date.today(), row["tarih"])
+        best = hsum["en_yakin"]
+        h1, h2, h3 = st.columns(3)
+        h1.metric("Kayıtlı yakın geçiş", hsum["toplam"], f"{hsum['gecmis']} geçmiş · {hsum['gelecek']} gelecek",
+                  delta_color="off", help="1900–2200 arası, Dünya'ya 0,2 AU (≈ 78 LD) içindeki geçişler.")
+        if hsum["sonraki"] is not None:
+            nx = hsum["sonraki"]
+            h2.metric("Bir sonraki yaklaşma", f"{hsum['sonraki_sure']} sonra",
+                      f"{gr.tr_tarih(nx['tarih'])} {nx['tarih'].year} · {gr.tr_sayi(nx['mesafe_ay'], 1)} LD",
+                      delta_color="off")
         else:
-            hist = parse_history(neo)
-            earth = hist[hist["govde"] == "Earth"]
-            orbit = neo.get("orbital_data", {})
-            h1, h2, h3, h4 = st.columns(4)
-            h1.metric("Kayıtlı yaklaşma", len(hist))
-            h2.metric("Dünya'ya yaklaşma", len(earth))
-            h3.metric("Yörünge periyodu", f"{float(orbit.get('orbital_period', 0)):.0f} gün")
-            h4.metric("İlk gözlem", orbit.get("first_observation_date", "-"))
-            if not earth.empty:
-                closest_ever = earth.loc[earth["mesafe_km"].idxmin()]
-                st.info(
-                    f"Kayıtlardaki en yakın Dünya geçişi: **{closest_ever['tarih']:%d.%m.%Y}** – "
-                    f"**{closest_ever['mesafe_ay']:.2f} LD** ({closest_ever['mesafe_km']:,.0f} km)"
-                )
-                fig = px.scatter(
-                    earth, x="tarih", y="mesafe_ay", color="hiz_kms",
-                    color_continuous_scale="Turbo",
-                    labels={"tarih": "Yıl", "mesafe_ay": "Mesafe (LD)", "hiz_kms": "Hız (km/s)"},
-                )
-                fig.add_vline(x=pd.Timestamp(date.today()), line_dash="dot", line_color="white")
-                fig.add_hline(y=1, line_dash="dash", line_color="gray", annotation_text="1 LD")
-                st.plotly_chart(fig, width="stretch")
-                st.caption("Noktalı dikey çizgi bugünü gösterir; sağındakiler gelecekteki yaklaşmalardır.")
+            h2.metric("Bir sonraki yaklaşma", "2200'e kadar yok")
+        h3.metric("Kayıtlardaki en yakın geçiş", f"{gr.tr_sayi(best['mesafe_ay'], 2)} LD",
+                  f"{gr.tr_tarih(best['tarih'])} {best['tarih'].year} · {gr.tr_sayi(best['mesafe_ay'] * hs.LD_KM)} km",
+                  delta_color="off")
+        st.plotly_chart(gr.history_timeline(hist, row["isim"], row["tarih"]), width="stretch",
+                        config={"displayModeBar": False})
+        st.caption("Gri: geçmiş, mavi: gelecek geçişler. Yeşil halka listedeki bu geçiş, kırmızı halka kayıtlardaki "
+                   "en yakın geçiş. Uzak gelecekteki tarihlerin belirsizliği artar. Kaynak: NASA/JPL yakın geçiş "
+                   "veritabanı (anahtarsız).")
+    elif hist is not None:
+        st.info("Bu asteroit için 1900–2200 arasında 0,2 AU içinde kayıtlı bir Dünya geçişi bulunamadı.")
 
 st.sidebar.markdown("---")
 st.sidebar.caption("Veri: NASA NeoWs • api.nasa.gov")

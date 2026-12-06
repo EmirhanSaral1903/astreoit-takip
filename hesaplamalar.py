@@ -16,6 +16,7 @@ import math
 from datetime import datetime, timezone
 
 import numpy as np
+import pandas as pd
 
 # ===========================================================================
 # 1) YÖRÜNGE MEKANİĞİ
@@ -819,3 +820,36 @@ def summary_sentences(df, size_phrase=None) -> list[str]:
     out.append(f"Ay'dan yakın geçen: **{n_moon}**." if n_moon else
                "Bu listede Ay'dan daha yakın geçen yok.")
     return out
+
+
+# ===========================================================================
+# 6) YAKLAŞMA GEÇMİŞİ ÖZETİ
+# ===========================================================================
+def time_until_text(start, end) -> str:
+    """İki tarih arası süreyi '3 yıl 5 ay' / '12 gün' biçiminde verir."""
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    months = (end.year - start.year) * 12 + (end.month - start.month) - (end.day < start.day)
+    if months >= 12:
+        y, m = divmod(months, 12)
+        return f"{y} yıl" + (f" {m} ay" if m else "")
+    if months >= 1:
+        return f"{months} ay"
+    return f"{max((end - start).days, 0)} gün"
+
+
+def history_summary(hist, today, current_date=None) -> dict:
+    """
+    Yakın geçiş geçmişinden özet: toplam/geçmiş/gelecek sayısı, en yakın geçiş, bir sonraki geçiş.
+    current_date: listede seçili olan geçişin tarihi (sonraki geçişi ondan sonra arar).
+    """
+    today = pd.Timestamp(today)
+    ref = max(today, pd.Timestamp(current_date) + pd.Timedelta(days=2)) if current_date is not None else today
+    past, future = hist[hist["tarih"] < today], hist[hist["tarih"] >= today]
+    nxt = hist[hist["tarih"] > ref]
+    nxt = nxt.iloc[0] if len(nxt) else None
+    return {
+        "toplam": len(hist), "gecmis": len(past), "gelecek": len(future),
+        "en_yakin": hist.loc[hist["mesafe_ay"].idxmin()] if len(hist) else None,
+        "sonraki": nxt,
+        "sonraki_sure": time_until_text(today, nxt["tarih"]) if nxt is not None else None,
+    }
