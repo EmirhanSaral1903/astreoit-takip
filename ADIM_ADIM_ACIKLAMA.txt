@@ -1,0 +1,188 @@
+=====================================================================
+   PROJE 01 | ASTEROIT TAKIP PANELI - ADIM ADIM NE YAPILDI?
+=====================================================================
+
+Bu dosya, projenin sıfırdan nasıl kodlandığını, hangi dosyada ne
+olduğunu ve neden o şekilde yapıldığını anlatır.
+
+---------------------------------------------------------------------
+0) HEDEF (görseldeki proje tanımı)
+---------------------------------------------------------------------
+  [x] NASA API'sinden asteroit verilerini çekmek
+  [x] Asteroitleri tahmini çaplarına göre sıralamak
+  [x] Dünya'ya yaklaşma tarihlerini ve mesafelerini göstermek
+  [x] Verileri grafiklerle görselleştirmek
+  [x] İnteraktif bir kontrol paneli oluşturmak
+  Teknolojiler: Python, NASA NeoWs API, JSON, Streamlit, Plotly
+
+---------------------------------------------------------------------
+1) KLASÖR YAPISI
+---------------------------------------------------------------------
+  nasa/
+  ├── app.py              -> Streamlit arayüzü (panel, filtreler, grafikler)
+  ├── nasa_api.py         -> NASA API'si ile konuşan veri katmanı
+  ├── requirements.txt    -> Gerekli kütüphaneler (sürümleri sabitlenmiş)
+  ├── baslat.bat          -> Çift tıklayınca uygulamayı açan başlatıcı
+  ├── data/               -> Kaydedilen ham JSON dosyaları
+  ├── .venv/              -> Projeye özel Python sanal ortamı
+  └── ADIM_ADIM_ACIKLAMA.txt (bu dosya)
+
+  Neden iki ayrı dosya? "Veriyi getirme" ile "veriyi gösterme" işlerini
+  ayırdım. Böylece nasa_api.py'yi Streamlit olmadan da kullanabilir,
+  test edebilir veya başka bir projede yeniden kullanabilirsin.
+
+---------------------------------------------------------------------
+2) ORTAM KURULUMU (nasıl yaptım)
+---------------------------------------------------------------------
+  a) Bilgisayarda PATH'te ilk sırada MSYS2 Python'u (C:\msys64\...)
+     vardı. Bu sürüm için pandas'ın hazır paketi (wheel) olmadığından
+     pandas kaynak koddan derlenmeye çalışıyordu (uzun sürer, genelde
+     hata verir). Bu yüzden resmi Python 3.12'yi kullandım:
+       C:\Users\emirh\AppData\Local\Programs\Python\Python312\python.exe
+
+  b) Global kurulum yapmamak için projeye özel sanal ortam oluşturdum:
+       python -m venv .venv
+
+  c) Kütüphaneleri kurdum:
+       .venv\Scripts\python.exe -m pip install requests pandas streamlit plotly
+
+  d) Sürümleri sabitlemek için:
+       .venv\Scripts\python.exe -m pip freeze > requirements.txt
+     (streamlit 1.67.0, plotly 7.1.0, pandas 3.1.1, requests 2.34.2)
+
+  Kütüphanelerin görevi:
+    requests  -> NASA API'sine HTTP isteği atar
+    pandas    -> JSON verisini tabloya (DataFrame) çevirir, filtreler, sıralar
+    streamlit -> Python kodundan web arayüzü oluşturur
+    plotly    -> İnteraktif (yakınlaştırılabilir, üzerine gelince bilgi
+                 gösteren) grafikler çizer
+
+---------------------------------------------------------------------
+3) nasa_api.py - VERİ KATMANI
+---------------------------------------------------------------------
+  Kullanılan uç nokta (endpoint):
+    https://api.nasa.gov/neo/rest/v1/feed?start_date=...&end_date=...&api_key=...
+
+  3.1 fetch_feed(start, end, api_key)
+      - NASA bu uç noktada tek istekte EN FAZLA 7 GÜN veri veriyor.
+        Bunu aşmak için _date_chunks() fonksiyonu tarih aralığını 7'şer
+        günlük parçalara böler; her parça için ayrı istek atılır ve
+        sonuçlar tek bir JSON sözlüğünde birleştirilir.
+        (Test: 10 günlük aralık -> 2 istek -> 53 asteroit geldi.)
+      - Hata yönetimi: bağlantı hatası, 429 (istek limiti aşıldı),
+        403 (geçersiz anahtar) ve diğer HTTP hataları NasaApiError ile
+        Türkçe, anlaşılır mesajlara çevrilir. Arayüz bu mesajı gösterir.
+
+  3.2 parse_feed(raw)  ->  JSON'dan tabloya
+      NASA'nın JSON'u iç içedir:
+        near_earth_objects -> "2026-11-08" -> [asteroit, asteroit, ...]
+          asteroit -> estimated_diameter -> meters -> min / max
+          asteroit -> close_approach_data -> [ miss_distance, relative_velocity, ...]
+      Bu yapıyı döngülerle gezip her yaklaşma olayını tek bir satıra
+      dönüştürdüm. Oluşturulan sütunlar:
+        isim, tarih, cap_min_m, cap_max_m, cap_ort_m (min+max)/2,
+        mesafe_km, mesafe_ay (Ay mesafesi = LD), mesafe_au,
+        hiz_kms, hiz_kmh, parlaklik_H, tehlikeli, sentry, jpl_url ...
+      NASA çapı tek sayı değil, aralık (min-maks) olarak verir; bu yüzden
+      sıralama için ortalama çapı (cap_ort_m) kullandım. Tablo varsayılan
+      olarak büyükten küçüğe ÇAPA GÖRE SIRALI döner.
+      _clean_name(): "(2020 DR2)" gibi parantezli isimleri temizler.
+
+  3.3 save_json / load_json
+      Ham JSON'u data/ klasörüne "neo_BASLANGIC_BITIS.json" adıyla
+      kaydeder ve geri okur. Böylece internet yokken veya API limiti
+      dolduğunda kaydedilmiş veriyle çalışmaya devam edebilirsin.
+      (data/ içine örnek olarak 10 günlük bir dosya kaydedildi.)
+
+---------------------------------------------------------------------
+4) app.py - STREAMLIT KONTROL PANELİ
+---------------------------------------------------------------------
+  4.1 Önbellek: get_data() fonksiyonu @st.cache_data(ttl=3600) ile
+      işaretli. Aynı tarih aralığı 1 saat içinde tekrar istenirse API'ye
+      gidilmez -> hem hızlı, hem de DEMO_KEY limiti korunur.
+
+  4.2 API anahtarı: Sırayla NASA_API_KEY ortam değişkenine, sonra
+      .streamlit/secrets.toml dosyasına bakılır; yoksa DEMO_KEY kullanılır.
+      Kenar çubuğundaki kutudan da değiştirilebilir.
+
+  4.3 Kenar çubuğu (interaktif kontroller):
+      - Veri kaynağı: Canlı NASA API  /  JSON dosyası yükleme
+      - Tarih aralığı (en fazla 30 gün; 7'den uzunsa otomatik bölünür)
+      - "Ham JSON'u kaydet" butonu
+      - Filtreler: sadece tehlikeliler, çap aralığı, maksimum mesafe (LD)
+      - Sıralama ölçütü: çap / mesafe / hız / tarih
+      - Grafikte gösterilecek asteroit sayısı (Top-N)
+
+  4.4 Üst metrik kartları:
+      Toplam asteroit, potansiyel tehlikeli sayısı, en büyük, en yakın
+      geçiş ve en hızlı asteroit.
+
+  4.5 Sekmeler ve grafikler (Plotly):
+      [Çap Sıralaması]   Yatay bar grafik: en büyük N asteroit. Hata
+                         çubukları NASA'nın min-maks çap tahminini gösterir.
+                         Kırmızı = potansiyel tehlikeli, mavi = tehlikesiz.
+      [Yaklaşma & Mesafe] Balon grafik: X = yaklaşma tarihi,
+                         Y = mesafe (Ay mesafesi), balon boyutu = çap.
+                         1 LD'de (Ay'ın uzaklığı) kesikli referans çizgisi.
+                         Ek olarak hız-mesafe dağılım grafiği (log ölçek).
+      [İstatistikler]    Günlük asteroit sayısı (yığılmış bar),
+                         tehlike oranı (halka/pasta grafik), çap histogramı.
+      [Veri Tablosu]     Biçimlendirilmiş tablo + NASA JPL bağlantıları,
+                         CSV ve ham JSON indirme butonları, seçilen tek bir
+                         asteroidin detay kartı.
+
+---------------------------------------------------------------------
+5) TEST (nasıl doğruladım)
+---------------------------------------------------------------------
+  - nasa_api.py gerçek API'ye karşı çalıştırıldı: 10 gün, 2 parça istek,
+    53 kayıt; en büyük asteroit ~1201 m (274138 / 2008 FU6).
+  - app.py, Streamlit'in AppTest aracıyla tarayıcısız çalıştırıldı:
+    0 hata, 5 metrik kartı ve 4 sekme başarıyla oluştu.
+  - Düzeltilenler: parantezli isimlerin son karakterini kesen hata
+    giderildi; Streamlit'in kaldıracağı use_container_width parametresi
+    yerine yeni width="stretch" kullanıldı.
+
+---------------------------------------------------------------------
+6) NASIL ÇALIŞTIRILIR?
+---------------------------------------------------------------------
+  YOL 1: VS Code'da app.py açıkken sağ üstteki ▶ (Run) butonuna bas.
+  YOL 2: baslat.bat dosyasına çift tıkla.
+  YOL 3 (terminal):  python app.py
+
+  Tarayıcı birkaç saniye içinde http://localhost:8501 adresini açar.
+  Kapatmak için terminalde Ctrl + C.
+
+  !!! KARŞILAŞILAN HATA VE ÇÖZÜMÜ:
+  "ModuleNotFoundError: No module named 'plotly'"
+  Sebep: ▶ butonu / "python" komutu bilgisayardaki MSYS2 Python'unu
+  çalıştırıyordu. Kütüphaneler ise sadece .venv sanal ortamında kurulu.
+  Ayrıca Streamlit uygulamaları "python app.py" ile değil,
+  "streamlit run app.py" ile çalıştırılmalıdır.
+  Çözüm (app.py'nin başına eklenen OTOMATİK BAŞLATICI):
+    - Dosya normal Python ile çalıştırılırsa (streamlit yüklü değilse),
+      kendini .venv\Scripts\python.exe ile "streamlit run" komutuyla
+      yeniden başlatır. Bu kontrol plotly/pandas importlarından ÖNCE
+      yapıldığı için hata artık oluşmaz.
+    - --server.headless true ile Streamlit'in ilk açılışta e-posta
+      sorması engellenir; tarayıcı 4 saniye sonra otomatik açılır.
+    - .vscode\settings.json eklendi: VS Code'a projenin Python'unun
+      .venv içindeki Python olduğunu söyler.
+
+---------------------------------------------------------------------
+7) KENDİ API ANAHTARINI ALMAK (önerilir)
+---------------------------------------------------------------------
+  DEMO_KEY saatte ~30, günde ~50 istekle sınırlıdır.
+  https://api.nasa.gov adresinden ad + e-posta ile ücretsiz anahtar al,
+  sonra şu yollardan birini kullan:
+    a) Uygulamada kenar çubuğundaki "NASA API anahtarı" kutusuna yapıştır.
+    b) Kalıcı olsun istersen .streamlit\secrets.toml dosyası oluştur:
+           NASA_API_KEY = "senin_anahtarin"
+
+---------------------------------------------------------------------
+8) GELİŞTİRME FİKİRLERİ
+---------------------------------------------------------------------
+  - NeoWs "lookup" uç noktası ile tek asteroidin tüm yörünge geçmişi
+  - Tehlikeli asteroit çıktığında e-posta/Telegram bildirimi
+  - Asteroit boyutunu bilinen yapılarla (Eyfel Kulesi vb.) kıyaslama
+  - Streamlit Community Cloud'a ücretsiz yayınlama
+=====================================================================
