@@ -36,12 +36,19 @@ Python 3.10 veya üstü gerekir.
 
 ## NASA API anahtarı
 
-Varsayılan `DEMO_KEY` saatte yaklaşık 30 istekle sınırlıdır. [api.nasa.gov](https://api.nasa.gov)
-adresinden ücretsiz kişisel anahtar alıp şu yollardan biriyle verebilirsiniz:
+Varsayılan `DEMO_KEY` saatte yaklaşık 30 istekle sınırlıdır ve Streamlit Cloud'da tüm ziyaretçiler
+aynı kotayı paylaşır. [api.nasa.gov](https://api.nasa.gov) adresinden ücretsiz kişisel anahtar alıp
+şu yollardan biriyle verin:
 
-- Kenar çubuğundaki **NASA API anahtarı** alanına yazmak
-- `NASA_API_KEY` ortam değişkeni
-- `.streamlit/secrets.toml` dosyası: `NASA_API_KEY = "anahtarınız"` (bu dosya git'e gönderilmez)
+- **Streamlit Cloud:** uygulamanın **⋮ → Settings → Secrets** bölümüne `NASA_API_KEY = "anahtarınız"`
+  yazıp kaydedin (uygulama kendiliğinden yeniden başlar).
+- **Yerelde:** `.streamlit/secrets.toml` dosyasına aynı satırı yazın (bu dosya git'e gönderilmez)
+  ya da `NASA_API_KEY` ortam değişkenini ayarlayın.
+
+Sunucu anahtarı ziyaretçilere gösterilmez. Ziyaretçiler isterse kenar çubuğuna kendi anahtarlarını
+girebilir. NASA'ya ulaşılamazsa (ör. istek limiti) uygulama hata vermek yerine `data/` klasöründeki
+en yeni örnek veriyle açılır ve 5 dakika sonra yeniden dener. Risk, istatistik ve geçmiş verileri
+anahtarsız NASA/JPL servislerinden gelir.
 
 ## Proje yapısı
 

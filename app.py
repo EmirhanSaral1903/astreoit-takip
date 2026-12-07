@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 import subprocess
 import sys
 from datetime import date, timedelta, timezone
@@ -51,6 +52,7 @@ import gorseller as gr
 import hesaplamalar as hs
 from sehirler import SEHIRLER
 from nasa_api import (
+    DATA_DIR,
     NasaApiError,
     fetch_apod,
     fetch_cad,
@@ -107,15 +109,24 @@ def get_apod(api_key: str) -> dict:
     return fetch_apod(api_key)
 
 
-def default_api_key() -> str:
-    """Önce ortam değişkenine, sonra Streamlit secrets'a bakar; yoksa DEMO_KEY."""
+def server_api_key() -> str | None:
+    """Sunucuya tanımlı anahtar: önce NASA_API_KEY ortam değişkeni, sonra Streamlit secrets. Yoksa None."""
     key = os.getenv("NASA_API_KEY")
     if key:
-        return key
+        return key.strip()
     try:
-        return st.secrets["NASA_API_KEY"]
+        return str(st.secrets["NASA_API_KEY"]).strip() or None
     except Exception:
-        return "DEMO_KEY"
+        return None
+
+
+def sample_file() -> Path | None:
+    """data/ klasöründeki en yeni NeoWs örnek dosyası (NASA'ya ulaşılamazsa yedek olarak kullanılır)."""
+    files = sorted(DATA_DIR.glob("neo_*.json"))
+    return files[-1] if files else None
+
+
+API_RETRY_SECONDS = 300  # NASA hata verdiyse bu süre boyunca tekrar denemeden yedek veriyi kullan
 
 
 # ---------------------------------------------------------------------------
@@ -126,15 +137,24 @@ st.sidebar.title("☄️ Kontrol Paneli")
 source = st.sidebar.radio("Veri kaynağı", ["NASA API (canlı)", "JSON dosyası yükle"])
 
 raw: dict | None = None
-api_key = default_api_key()
+using_sample = False
+server_key = server_api_key()
+api_key = server_key or "DEMO_KEY"
 
 if source == "NASA API (canlı)":
-    api_key = st.sidebar.text_input(
-        "NASA API anahtarı",
-        value=api_key,
+    # Sunucu anahtarı kutuya YAZILMAZ: şifre kutusunun göz düğmesiyle ziyaretçiler görebilirdi.
+    user_key = st.sidebar.text_input(
+        "Kendi NASA API anahtarın (isteğe bağlı)",
         type="password",
-        help="api.nasa.gov adresinden ücretsiz alınabilir. DEMO_KEY saatlik limitlidir.",
+        placeholder="Boş bırakılabilir",
+        help="api.nasa.gov adresinden ücretsiz alınabilir. Boş bırakırsan "
+             + ("uygulamanın kendi anahtarı kullanılır." if server_key else "saatlik limitli DEMO_KEY kullanılır."),
     )
+    if user_key.strip():
+        api_key = user_key.strip()
+    st.sidebar.caption("🔑 " + ("Kendi anahtarın kullanılıyor." if user_key.strip() else
+                               "Uygulamanın anahtarı kullanılıyor." if server_key else
+                               "DEMO_KEY kullanılıyor (saatte ~30 istek)."))
     today = date.today()
     date_range = st.sidebar.date_input(
         "Tarih aralığı",
@@ -151,14 +171,39 @@ if source == "NASA API (canlı)":
         st.sidebar.error("En fazla 30 günlük aralık seçebilirsiniz.")
         st.stop()
 
-    with st.spinner("NASA'dan asteroit verileri çekiliyor..."):
-        try:
-            raw = get_data(start_date, end_date, api_key)
-        except NasaApiError as err:
-            st.error(f"🚫 {err}")
-            st.stop()
+    request_id = (start_date, end_date, api_key)
+    failed = st.session_state.get("api_fail")
+    recently_failed = failed and failed[0] == request_id and time.time() - failed[1] < API_RETRY_SECONDS
+    error_text = failed[2] if recently_failed else None
+    if not recently_failed:
+        with st.spinner("NASA'dan asteroit verileri çekiliyor..."):
+            try:
+                raw = get_data(start_date, end_date, api_key)
+                st.session_state.pop("api_fail", None)
+            except NasaApiError as err:
+                error_text = str(err)
+                st.session_state["api_fail"] = (request_id, time.time(), error_text)
 
-    if st.sidebar.button("💾 Ham JSON'u data/ klasörüne kaydet"):
+    if raw is None:  # NASA'ya ulaşılamadı -> örnek veriye geç
+        sample = sample_file()
+        if sample is None:
+            st.error(f"🚫 {error_text}")
+            st.stop()
+        raw = load_json(sample)
+        using_sample = True
+        first, last = sorted(raw["near_earth_objects"])[0], sorted(raw["near_earth_objects"])[-1]
+        fmt = lambda s: f"{s[8:10]}.{s[5:7]}.{s[:4]}"  # noqa: E731
+        st.warning(
+            f"NASA'dan canlı veri şu an alınamadı: {error_text}  \n"
+            f"Bu yüzden kayıtlı **örnek veri** ({fmt(first)}–{fmt(last)}) gösteriliyor. NASA 5 dakika "
+            f"sonra yeniden denenir; hemen denemek için kenar çubuğundaki düğmeyi kullan"
+            + (" ya da oraya kendi ücretsiz anahtarını gir." if not user_key.strip() else "."),
+            icon="📦")
+        if st.sidebar.button("🔄 Şimdi yeniden dene"):
+            st.session_state.pop("api_fail", None)
+            st.rerun()
+
+    if not using_sample and st.sidebar.button("💾 Ham JSON'u data/ klasörüne kaydet"):
         path = save_json(raw, start_date, end_date)
         st.sidebar.success(f"Kaydedildi: {path.name}")
 else:
