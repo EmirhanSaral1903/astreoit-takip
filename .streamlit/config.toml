@@ -1,10 +1,18 @@
 [theme]
+# Göz yormayan koyu tema: saf siyah/lacivert yerine arduvaz gri zemin, parlak beyaz yerine kırık beyaz yazı,
+# sert turuncu yerine sakin mavi vurgu. Yazı tipi Inter: ekranda okunabilirlik için tasarlandı, Türkçe destekli.
 base = "dark"
-primaryColor = "#f39c12"
-backgroundColor = "#0b0f1e"
-secondaryBackgroundColor = "#161c33"
-textColor = "#e8ecf5"
+primaryColor = "#7aa2f7"
+backgroundColor = "#131a26"
+secondaryBackgroundColor = "#1b2433"
+textColor = "#d9dfe8"
+borderColor = "#2a3446"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+headingFontSizes = ["2rem", "1.5rem", "1.2rem", "1.05rem"]
+headingFontWeights = [700, 600, 600, 600]
+baseRadius = "10px"
+linkColor = "#8ab4ff"
 
 [browser]
 gatherUsageStats = false
-

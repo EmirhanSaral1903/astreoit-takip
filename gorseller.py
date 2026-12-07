@@ -15,13 +15,15 @@ import plotly.graph_objects as go
 
 import hesaplamalar as hs
 
-DARK_BG = "#0b0f1e"
-HAZARD_COLORS = {True: "#e74c3c", False: "#3fa7ff"}
+DARK_BG = "#131a26"
+HAZARD_COLORS = {True: "#ef6461", False: "#5b9cf0"}
 
 
 def _dark(fig: go.Figure, height: int = 550) -> go.Figure:
     fig.update_layout(
         template="plotly_dark", paper_bgcolor=DARK_BG, plot_bgcolor=DARK_BG,
+        font=dict(family="Inter, sans-serif", color="#cfd6e1", size=13),
+        title_font=dict(family="Inter, sans-serif", size=16, color="#e2e7ef"),
         height=height, margin=dict(l=10, r=10, t=50, b=10),
     )
     return fig
@@ -138,7 +140,7 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
 
     # --- Dünya ---
     fig.add_trace(go.Scatter(x=[0], y=[0], mode="markers+text", text=["Dünya"], textposition="bottom center",
-                             textfont=dict(size=11, color="#e8ecf5"),
+                             textfont=dict(size=11, color="#e2e7ef"),
                              marker=dict(size=16, color="#3fa7ff", line=dict(width=2, color="#9fd3ff")),
                              hoverinfo="skip"))
 
@@ -208,7 +210,7 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
         showlegend=False, hovermode="closest",
         updatemenus=[dict(
             type="buttons", direction="left", x=0, y=1.07, xanchor="left", showactive=False,
-            bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"),
+            bgcolor="#1b2433", bordercolor="#2a3446", font=dict(color="#e2e7ef"),
             buttons=[
                 dict(label="▶ Oynat", method="animate", args=[names[1:], play]),
                 dict(label="⏸ Durdur", method="animate", args=[[None], jump]),
@@ -255,7 +257,7 @@ def timeline_animation(df: pd.DataFrame) -> go.Figure:
                                       np.log10(df["mesafe_ay"].max() * 1.4)], title="Mesafe (LD, log)", dtick=1),
         showlegend=False,
         updatemenus=[dict(type="buttons", x=0, y=1.12, xanchor="left", direction="left", showactive=False,
-                          bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"), buttons=[
+                          bgcolor="#1b2433", bordercolor="#2a3446", font=dict(color="#e2e7ef"), buttons=[
             dict(label="▶ Oynat", method="animate",
                  args=[None, dict(frame=dict(duration=700, redraw=True), fromcurrent=True, transition=dict(duration=250))]),
             dict(label="⏸ Durdur", method="animate",
@@ -360,7 +362,7 @@ def flyby_3d(track: dict, el: dict, name: str, hazardous: bool, frame_every_days
         showlegend=False,
         updatemenus=[dict(
             type="buttons", direction="left", x=0, y=1.0, yanchor="bottom", xanchor="left", showactive=False,
-            pad=dict(t=30), bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"),
+            pad=dict(t=30), bgcolor="#1b2433", bordercolor="#2a3446", font=dict(color="#e2e7ef"),
             buttons=[
                 dict(label="▶ Oynat", method="animate", args=[[str(i) for i in range(len(idx))], play]),
                 dict(label="⏸ Durdur", method="animate", args=[[None], jump]),
@@ -402,10 +404,10 @@ def flyby_geocentric(track: dict, name: str, hazardous: bool, mark_every_days: i
     fig.add_trace(go.Scatter(
         x=pl[marks, 0], y=pl[marks, 1], mode="markers+text", marker=dict(size=6, color=color),
         text=[f"{int(round(rel_days[i])):+d} g" for i in marks], textposition="top center",
-        textfont=dict(size=10, color="#aab4d4"), hoverinfo="skip"))
+        textfont=dict(size=10, color="#a9b3c4"), hoverinfo="skip"))
     # Dünya ve en yakın nokta
     fig.add_trace(go.Scatter(x=[0], y=[0], mode="markers+text", text=["Dünya"], textposition="bottom center",
-                             textfont=dict(color="#e8ecf5"), hoverinfo="skip",
+                             textfont=dict(color="#e2e7ef"), hoverinfo="skip",
                              marker=dict(size=16, color=EARTH_COLOR, line=dict(width=2, color="#9fd3ff"))))
     fig.add_trace(go.Scatter(x=[0, 0], y=[0, d_ca], mode="lines", line=dict(color="white", dash="dot", width=1),
                              hoverinfo="skip"))
@@ -415,8 +417,8 @@ def flyby_geocentric(track: dict, name: str, hazardous: bool, mark_every_days: i
                              hoverinfo="skip"))
     fig.add_annotation(x=0, y=d_ca, text=(f"<b>En yakın: {tr_sayi(d_ca, 2)} LD</b><br>"
                                           f"{tr_sayi(d_ca * hs.LD_KM / 1e6, 2)} milyon km · {tr_tarih(when, True)} {when:%H:%M}"),
-                       showarrow=True, arrowcolor="#aab4d4", ax=70, ay=-40, font=dict(size=11, color="#e8ecf5"),
-                       bgcolor="rgba(22,28,51,0.85)", bordercolor="#2c3566")
+                       showarrow=True, arrowcolor="#a9b3c4", ax=70, ay=-40, font=dict(size=11, color="#e2e7ef"),
+                       bgcolor="rgba(22,28,51,0.85)", bordercolor="#2a3446")
     # Hareket yönü oku: en yakın noktadan biraz sonra
     k_ca = int(np.argmin(np.abs(jd - jd_ca)))
     k_arrow = min(len(pl) - 1, k_ca + max(2, int(1.5 / (jd[1] - jd[0]))))
@@ -463,7 +465,7 @@ def impact_map(lat: float, lon: float, model: dict, city: str, affected: list[di
         others = [a for a in affected if a["km"] > 1]
         fig.add_trace(go.Scattermap(
             lat=[a["lat"] for a in others], lon=[a["lon"] for a in others], mode="markers+text",
-            text=[a["sehir"] for a in others], textposition="top right", textfont=dict(size=11, color="#e8ecf5"),
+            text=[a["sehir"] for a in others], textposition="top right", textfont=dict(size=11, color="#e2e7ef"),
             marker=dict(size=9, color=[a["renk"] for a in others]), hoverinfo="text",
             hovertext=[f"<b>{a['sehir']}</b> · {tr_sayi(a['km'])} km<br>{a['etki']}<br>"
                        f"Şok dalgası: {hs.format_duration(a['sok_varis'])}" for a in others]))
@@ -499,7 +501,7 @@ def impact_map(lat: float, lon: float, model: dict, city: str, affected: list[di
         map=dict(style="carto-darkmatter", center=dict(lat=lat, lon=lon), zoom=zoom),
         showlegend=False, title=dict(text="▶ ile şok dalgasının yayılışını izle", x=0.01, y=0.98, font=dict(size=13)),
         updatemenus=[dict(type="buttons", direction="left", x=0.99, xanchor="right", y=0.99, yanchor="top",
-                          showactive=False, bgcolor="#161c33", bordercolor="#2c3566", font=dict(color="#e8ecf5"),
+                          showactive=False, bgcolor="#1b2433", bordercolor="#2a3446", font=dict(color="#e2e7ef"),
                           buttons=[dict(label="▶ Oynat", method="animate",
                                         args=[[str(i) for i in range(n_frames)], play]),
                                    dict(label="⏸", method="animate",
@@ -514,11 +516,11 @@ def impact_cards_html(model: dict) -> str:
     """Tam fizik modeli sonuç kartları (HTML ızgara)."""
     m = model
 
-    def card(icon, title, value, sub, color="#e8ecf5"):
-        return (f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:14px 16px'>"
-                f"<div style='color:#8a94b3;font-size:.85em'>{icon} {title}</div>"
+    def card(icon, title, value, sub, color="#e2e7ef"):
+        return (f"<div style='background:#1b2433;border:1px solid #2a3446;border-radius:12px;padding:14px 16px'>"
+                f"<div style='color:#8a94a6;font-size:.85em'>{icon} {title}</div>"
                 f"<div style='font-size:1.45em;font-weight:700;color:{color};margin:4px 0'>{value}</div>"
-                f"<div style='color:#aab4d4;font-size:.85em;line-height:1.4'>{sub}</div></div>")
+                f"<div style='color:#a9b3c4;font-size:.85em;line-height:1.4'>{sub}</div></div>")
 
     if m["havada_patlama"]:
         entry = card("🌠", "Atmosfere giriş", f"Havada patlama · {tr_sayi(m['patlama_yuksekligi_km'], 1)} km",
@@ -569,15 +571,15 @@ def observer_timeline_html(events: list[dict], name: str, km: float) -> str:
     for ev in events:
         rows.append(
             f"<div style='display:flex;gap:14px;align-items:flex-start;margin:0 0 14px'>"
-            f"<div style='min-width:86px;text-align:right;color:#8a94b3;font-size:.9em;padding-top:2px'>"
+            f"<div style='min-width:86px;text-align:right;color:#8a94a6;font-size:.9em;padding-top:2px'>"
             f"{hs.format_duration(ev['t'])}</div>"
             f"<div style='width:14px;height:14px;border-radius:50%;background:{ev['renk']};margin-top:4px;"
             f"box-shadow:0 0 0 4px {_rgba(ev['renk'], 0.25)};flex:none'></div>"
-            f"<div><div style='font-weight:600;color:#e8ecf5'>{ev['baslik']}</div>"
-            f"<div style='color:#aab4d4;font-size:.92em'>{ev['aciklama']}</div></div></div>")
-    head = (f"<div style='color:#aab4d4;margin-bottom:12px'>📍 <b style='color:#2ecc71'>{name}</b> · "
+            f"<div><div style='font-weight:600;color:#e2e7ef'>{ev['baslik']}</div>"
+            f"<div style='color:#a9b3c4;font-size:.92em'>{ev['aciklama']}</div></div></div>")
+    head = (f"<div style='color:#a9b3c4;margin-bottom:12px'>📍 <b style='color:#2ecc71'>{name}</b> · "
             f"çarpma noktasına {tr_sayi(km)} km</div>")
-    return (f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:16px 18px'>"
+    return (f"<div style='background:#1b2433;border:1px solid #2a3446;border-radius:12px;padding:16px 18px'>"
             f"{head}{''.join(rows)}</div>")
 
 
@@ -619,7 +621,7 @@ def score_breakdown(df: pd.DataFrame, top_n: int = 15) -> go.Figure:
             hovertemplate="<b>%{y}</b><br>" + PART_NAMES[key] + ": %{x:.0f} puan<extra></extra>"))
     fig.add_trace(go.Scatter(
         x=top["risk"] + 2, y=top["isim"], mode="text", text=top["risk"].map(lambda s: f"{s:.0f}"),
-        textposition="middle right", textfont=dict(color="#e8ecf5", size=12), hoverinfo="skip", showlegend=False))
+        textposition="middle right", textfont=dict(color="#e2e7ef", size=12), hoverinfo="skip", showlegend=False))
     fig.update_layout(barmode="stack", title=f"En dikkat çekici {len(top)} asteroit: puan nereden geliyor?",
                       xaxis=dict(range=[0, 112], title="Dikkat puanı"),
                       legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
@@ -641,14 +643,14 @@ def score_card_html(row) -> str:
     lines = "".join(f"<li style='margin-bottom:4px'>{t}</li>" for t in hs.risk_explanation(
         row["cap_ort_m"], row["mesafe_ay"], row["hiz_kms"], bool(row["tehlikeli"])))
     return (
-        f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:16px 18px'>"
+        f"<div style='background:#1b2433;border:1px solid #2a3446;border-radius:12px;padding:16px 18px'>"
         f"<div style='display:flex;align-items:baseline;gap:12px'>"
         f"<span style='font-size:2.4em;font-weight:700;color:{color}'>{row['risk']:.0f}</span>"
-        f"<span style='color:#8a94b3'>/ 100</span>"
+        f"<span style='color:#8a94a6'>/ 100</span>"
         f"<span style='margin-left:auto;color:{color};font-weight:600'>{label} dikkat</span></div>"
-        f"<div style='display:flex;height:16px;border-radius:4px;overflow:hidden;background:#232a47;margin:8px 0 6px'>"
-        f"{segs}</div><div style='color:#aab4d4;font-size:.85em;margin-bottom:12px'>{legend}</div>"
-        f"<ul style='color:#d6dcf0;font-size:.95em;padding-left:18px;margin:0'>{lines}</ul></div>")
+        f"<div style='display:flex;height:16px;border-radius:4px;overflow:hidden;background:#243045;margin:8px 0 6px'>"
+        f"{segs}</div><div style='color:#a9b3c4;font-size:.85em;margin-bottom:12px'>{legend}</div>"
+        f"<ul style='color:#cfd6e1;font-size:.95em;padding-left:18px;margin:0'>{lines}</ul></div>")
 
 
 def hazard_map(df: pd.DataFrame) -> go.Figure:
@@ -667,7 +669,7 @@ def hazard_map(df: pd.DataFrame) -> go.Figure:
                              line=dict(color="rgba(231,76,60,0.45)", width=1, dash="dot")))
     fig.add_trace(go.Scatter(x=[x_min, px_], y=[py_, py_], mode="lines", hoverinfo="skip", showlegend=False,
                              line=dict(color="rgba(231,76,60,0.45)", width=1, dash="dot")))
-    for haz, name, color in [(False, "Tehlikesiz", "#8a94b3"), (True, "NASA: potansiyel tehlikeli", "#e74c3c")]:
+    for haz, name, color in [(False, "Tehlikesiz", "#8a94a6"), (True, "NASA: potansiyel tehlikeli", "#e74c3c")]:
         sub = df[df["tehlikeli"] == haz]
         if sub.empty:
             continue
@@ -717,13 +719,13 @@ def sentry_cards_html(sdf: pd.DataFrame, n: int = 4) -> str:
         label, color = hs.palermo_text(r.palermo)
         years = f"{r.ilk_yil}" if r.ilk_yil == r.son_yil else f"{r.ilk_yil}–{r.son_yil}"
         cards.append(
-            f"<div style='background:#161c33;border:1px solid #2c3566;border-top:4px solid {color};"
+            f"<div style='background:#1b2433;border:1px solid #2a3446;border-top:4px solid {color};"
             f"border-radius:12px;padding:12px 14px'>"
-            f"<div style='font-weight:600;color:#e8ecf5'>☄️ {r.isim}</div>"
+            f"<div style='font-weight:600;color:#e2e7ef'>☄️ {r.isim}</div>"
             f"<div style='font-size:1.5em;font-weight:700;color:{color};margin:6px 0 2px'>"
             f"{hs.format_probability(r.olasilik)}</div>"
-            f"<div style='color:#8a94b3;font-size:.8em;margin-bottom:6px'>toplam çarpma olasılığı · {years}</div>"
-            f"<div style='color:#aab4d4;font-size:.85em;line-height:1.5'>~{tr_sayi(r.cap_m)} m · "
+            f"<div style='color:#8a94a6;font-size:.8em;margin-bottom:6px'>toplam çarpma olasılığı · {years}</div>"
+            f"<div style='color:#a9b3c4;font-size:.85em;line-height:1.5'>~{tr_sayi(r.cap_m)} m · "
             f"Palermo {tr_sayi(r.palermo, 2)}<br>{label}</div></div>")
     return ("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px'>"
             + "".join(cards) + "</div>")
@@ -822,8 +824,8 @@ def size_gallery(df: pd.DataFrame, n: int = 6) -> go.Figure:
         fig.add_shape(type="path", path=(f"M {cx - w / 2} 0 L {cx - w / 6} {h * 0.92} L {cx} {h} "
                                          f"L {cx + w / 6} {h * 0.92} L {cx + w / 2} 0 Z"),
                       fillcolor="#5d6d7e", line=dict(width=0))
-        fig.add_annotation(x=cx, y=0, yshift=-14, text=f"{name}<br><span style='color:#8a94b3'>{h} m</span>",
-                           showarrow=False, font=dict(size=11, color="#aab4d4"))
+        fig.add_annotation(x=cx, y=0, yshift=-14, text=f"{name}<br><span style='color:#8a94a6'>{h} m</span>",
+                           showarrow=False, font=dict(size=11, color="#a9b3c4"))
         x += max(w, slot) + gap
 
     x += gap  # yapılar ile asteroitler arasında biraz boşluk
@@ -834,8 +836,8 @@ def size_gallery(df: pd.DataFrame, n: int = 6) -> go.Figure:
         fig.add_shape(type="circle", x0=cx - d / 2, x1=cx + d / 2, y0=0, y1=d,
                       fillcolor=_rgba(color, 0.85), line=dict(color="white", width=1))
         fig.add_annotation(x=cx, y=0, yshift=-14,
-                           text=f"<b>{r.isim}</b><br><span style='color:#8a94b3'>~{tr_sayi(d)} m</span>",
-                           showarrow=False, font=dict(size=11, color="#e8ecf5"))
+                           text=f"<b>{r.isim}</b><br><span style='color:#8a94a6'>~{tr_sayi(d)} m</span>",
+                           showarrow=False, font=dict(size=11, color="#e2e7ef"))
         hx.append(cx); hy.append(d / 2)
         htext.append(f"<b>{r.isim}</b><br>Ortalama çap: ~{tr_sayi(d)} m<br>"
                      f"Tahmin aralığı: {tr_sayi(r.cap_min_m)}–{tr_sayi(r.cap_max_m)} m<br>{DURUM[bool(r.tehlikeli)]}")
@@ -870,12 +872,12 @@ def size_cards_html(df: pd.DataFrame, compare_fn, n: int = 15) -> str:
         cmp_txt = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", compare_fn(float(r.cap_ort_m)))
         pct = max(float(r.cap_ort_m) / biggest * 100, 1.5)
         cards.append(
-            f"<div style='display:flex;gap:14px;align-items:center;background:#161c33;border:1px solid #2c3566;"
+            f"<div style='display:flex;gap:14px;align-items:center;background:#1b2433;border:1px solid #2a3446;"
             f"border-radius:12px;padding:12px 16px'>"
             f"<div style='font-size:1.4em;font-weight:700;color:#5d6d9e;min-width:2ch;text-align:right'>{rank}</div>"
             f"<div style='flex:1;min-width:0'>"
-            f"<div style='font-weight:600;color:#e8ecf5'>☄️ {r.isim}{badge}</div>"
-            f"<div style='color:#aab4d4;font-size:.88em;margin:2px 0 6px'>~{tr_sayi(r.cap_ort_m)} m "
+            f"<div style='font-weight:600;color:#e2e7ef'>☄️ {r.isim}{badge}</div>"
+            f"<div style='color:#a9b3c4;font-size:.88em;margin:2px 0 6px'>~{tr_sayi(r.cap_ort_m)} m "
             f"<span style='color:#6f7aa3'>(tahmin {tr_sayi(r.cap_min_m)}–{tr_sayi(r.cap_max_m)} m)</span> · "
             f"{cmp_txt}</div>"
             f"<div style='height:6px;background:#232b4d;border-radius:3px'>"
@@ -910,7 +912,7 @@ def distance_ruler(df: pd.DataFrame, label_n: int = 3) -> go.Figure:
                            ("10 Ay mesafesi içinde", 0.5, "#f5b041")):
         fig.add_annotation(text=text, x=x, yref="paper", y=0.98, yanchor="top", showarrow=False,
                            font=dict(color=color, size=11))
-    fig.add_shape(type="line", x0=x_min * 0.8, x1=x_max, y0=0, y1=0, line=dict(color="#2c3566", width=1))
+    fig.add_shape(type="line", x0=x_min * 0.8, x1=x_max, y0=0, y1=0, line=dict(color="#2a3446", width=1))
 
     for flag in (False, True):
         sub = df[df["tehlikeli"] == flag]
@@ -927,7 +929,7 @@ def distance_ruler(df: pd.DataFrame, label_n: int = 3) -> go.Figure:
                              hoverinfo="skip", showlegend=False))
     # Dünya ve Ay
     fig.add_trace(go.Scatter(x=[x_min, 1], y=[0, 0], mode="markers+text", text=["Dünya", "Ay"],
-                             textposition="bottom center", textfont=dict(size=12, color="#e8ecf5"),
+                             textposition="bottom center", textfont=dict(size=12, color="#e2e7ef"),
                              marker=dict(size=[26, 12], color=["#3fa7ff", "#bdc3c7"], line=dict(width=0)),
                              hoverinfo="skip", showlegend=False))
 
@@ -1000,11 +1002,11 @@ def records_html(df: pd.DataFrame) -> str:
     """Rekor kartları (en büyük, en hızlı, en yakın, en yoğun gün)."""
     rec = hs.records(df)
 
-    def card(icon, title, value, sub, color="#e8ecf5"):
-        return (f"<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:12px 14px'>"
-                f"<div style='color:#8a94b3;font-size:.85em'>{icon} {title}</div>"
+    def card(icon, title, value, sub, color="#e2e7ef"):
+        return (f"<div style='background:#1b2433;border:1px solid #2a3446;border-radius:12px;padding:12px 14px'>"
+                f"<div style='color:#8a94a6;font-size:.85em'>{icon} {title}</div>"
                 f"<div style='font-size:1.5em;font-weight:700;color:{color};margin:2px 0'>{value}</div>"
-                f"<div style='color:#aab4d4;font-size:.85em'>{sub}</div></div>")
+                f"<div style='color:#a9b3c4;font-size:.85em'>{sub}</div></div>")
 
     b, f, n = rec["en_buyuk"], rec["en_hizli"], rec["en_yakin"]
     day, cnt = rec["yogun_gun"]
@@ -1021,11 +1023,11 @@ def records_html(df: pd.DataFrame) -> str:
 def summary_html(sentences: list[str]) -> str:
     """Özet cümlelerini (markdown **kalın** destekli) kutu içinde listeler."""
     items = "".join(
-        "<li style='margin-bottom:6px'>" + re.sub(r"\*\*(.+?)\*\*", r"<b style='color:#e8ecf5'>\1</b>", s) + "</li>"
+        "<li style='margin-bottom:6px'>" + re.sub(r"\*\*(.+?)\*\*", r"<b style='color:#e2e7ef'>\1</b>", s) + "</li>"
         for s in sentences)
-    return ("<div style='background:#161c33;border:1px solid #2c3566;border-left:4px solid #7F77DD;"
+    return ("<div style='background:#1b2433;border:1px solid #2a3446;border-left:4px solid #7F77DD;"
             "border-radius:0 12px 12px 0;padding:14px 18px'><ul style='margin:0;padding-left:18px;"
-            f"color:#c8d0ea;line-height:1.6'>{items}</ul></div>")
+            f"color:#c5cdd9;line-height:1.6'>{items}</ul></div>")
 
 
 def daily_counts(df: pd.DataFrame) -> go.Figure:
@@ -1064,7 +1066,7 @@ def size_classes_chart(df: pd.DataFrame) -> go.Figure:
     total = cls.value_counts().reindex(labels, fill_value=0)
     fig.add_trace(go.Scatter(y=labels, x=total.values + max(total.max(), 1) * 0.03, mode="text",
                              text=[str(v) for v in total.values], textposition="middle right",
-                             textfont=dict(color="#e8ecf5"), hoverinfo="skip", showlegend=False))
+                             textfont=dict(color="#e2e7ef"), hoverinfo="skip", showlegend=False))
     fig.update_layout(barmode="stack", title="Ne büyüklükteler?",
                       xaxis=dict(title="Asteroit sayısı", range=[0, max(total.max(), 1) * 1.15]),
                       yaxis=dict(autorange="reversed"), legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
@@ -1132,15 +1134,15 @@ def cad_list_html(cad: pd.DataFrame, n: int = 5, by: str = "mesafe_ay") -> str:
         else:
             note = ""
         rows.append(
-            "<div style='display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #232a47'>"
-            "<div style='width:26px;height:26px;border-radius:50%;background:#232a47;color:#aab4d4;display:flex;"
+            "<div style='display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #243045'>"
+            "<div style='width:26px;height:26px;border-radius:50%;background:#243045;color:#a9b3c4;display:flex;"
             f"align-items:center;justify-content:center;font-size:.85em;flex:none'>{i}</div>"
-            f"<div style='flex:1'><div style='color:#e8ecf5;font-weight:600'>☄️ {r.isim}</div>"
-            f"<div style='color:#8a94b3;font-size:.85em'>{r.tarih.day} {AYLAR[r.tarih.month - 1]} {r.tarih.year} · "
+            f"<div style='flex:1'><div style='color:#e2e7ef;font-weight:600'>☄️ {r.isim}</div>"
+            f"<div style='color:#8a94a6;font-size:.85em'>{r.tarih.day} {AYLAR[r.tarih.month - 1]} {r.tarih.year} · "
             f"~{tr_sayi(r.cap_m)} m · {tr_sayi(r.hiz_kms, 1)} km/s{note}</div></div>"
             f"<div style='text-align:right'><div style='color:#2ecc71;font-weight:700'>{tr_sayi(km)} km</div>"
-            f"<div style='color:#8a94b3;font-size:.8em'>{tr_sayi(r.mesafe_ay, 3)} LD</div></div></div>")
-    return ("<div style='background:#161c33;border:1px solid #2c3566;border-radius:12px;padding:6px 16px'>"
+            f"<div style='color:#8a94a6;font-size:.8em'>{tr_sayi(r.mesafe_ay, 3)} LD</div></div></div>")
+    return ("<div style='background:#1b2433;border:1px solid #2a3446;border-radius:12px;padding:6px 16px'>"
             + "".join(rows) + "</div>")
 
 
@@ -1168,9 +1170,9 @@ def id_card_html(row, orbit: dict | None = None) -> str:
     badges.append(_badge(f"Dikkat {row['risk']:.0f}/100", color))
 
     def stat(title, value, sub=""):
-        return (f"<div><div style='color:#8a94b3;font-size:.8em'>{title}</div>"
-                f"<div style='color:#e8ecf5;font-weight:600;font-size:1.1em'>{value}</div>"
-                f"<div style='color:#8a94b3;font-size:.8em'>{sub}</div></div>")
+        return (f"<div><div style='color:#8a94a6;font-size:.8em'>{title}</div>"
+                f"<div style='color:#e2e7ef;font-weight:600;font-size:1.1em'>{value}</div>"
+                f"<div style='color:#8a94a6;font-size:.8em'>{sub}</div></div>")
 
     when = row["tam_zaman"] or ""
     stats = [
@@ -1194,9 +1196,9 @@ def id_card_html(row, orbit: dict | None = None) -> str:
             stats.append(stat("Güneş'e en yakın / en uzak", f"{tr_sayi(orbit['gunberi_au'], 2)} / "
                               f"{tr_sayi(orbit['gunote_au'], 2)} AU", "Dünya = 1 AU"))
     return (
-        "<div style='background:#161c33;border:1px solid #2c3566;border-radius:14px;padding:16px 20px'>"
+        "<div style='background:#1b2433;border:1px solid #2a3446;border-radius:14px;padding:16px 20px'>"
         f"<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap'>"
-        f"<div style='font-size:1.5em;font-weight:700;color:#e8ecf5'>☄️ {row['isim']}</div>"
+        f"<div style='font-size:1.5em;font-weight:700;color:#e2e7ef'>☄️ {row['isim']}</div>"
         f"<a href='{row['jpl_url']}' target='_blank' style='margin-left:auto;color:#5dade2;font-size:.9em'>"
         "NASA JPL sayfası ↗</a></div>"
         f"<div style='margin:10px 0 14px;line-height:2'>{''.join(badges)}</div>"
@@ -1209,13 +1211,13 @@ def history_timeline(hist: pd.DataFrame, name: str, current_date=None) -> go.Fig
     today = pd.Timestamp.today().normalize()
     past = hist["tarih"] < today
     fig = go.Figure()
-    for mask, label, color in [(past, "Geçmiş", "#8a94b3"), (~past, "Gelecek", "#3fa7ff")]:
+    for mask, label, color in [(past, "Geçmiş", "#8a94a6"), (~past, "Gelecek", "#3fa7ff")]:
         sub = hist[mask]
         if sub.empty:
             continue
         fig.add_trace(go.Scatter(
             x=sub["tarih"], y=sub["mesafe_ay"], mode="markers", name=label,
-            marker=dict(size=11, color=color, line=dict(color="#0b0f1e", width=1)),
+            marker=dict(size=11, color=color, line=dict(color="#131a26", width=1)),
             hovertext=[f"{d.day} {AYLAR[d.month - 1]} {d.year}<br>{tr_sayi(m, 2)} LD ({tr_sayi(m * hs.LD_KM)} km)"
                        f"<br>{tr_sayi(v, 1)} km/s" for d, m, v in zip(sub["tarih"], sub["mesafe_ay"], sub["hiz_kms"])],
             hoverinfo="text"))
@@ -1241,3 +1243,72 @@ def history_timeline(hist: pd.DataFrame, name: str, current_date=None) -> go.Fig
     fig = _dark(fig, 420)
     fig.update_layout(margin=dict(l=10, r=10, t=80, b=10))
     return fig
+
+
+# ---------------------------------------------------------------------------
+# 11) GENEL GÖRÜNÜM VE ANA SAYFA
+# ---------------------------------------------------------------------------
+# Sakin, okunaklı düzen: içerik genişliği sınırlı (uzun satırlar göz yorar), satır aralığı rahat.
+APP_CSS = """
+<style>
+.block-container {padding-top: 1.6rem; max-width: 1280px;}
+.stMarkdown p, .stMarkdown li {line-height: 1.65;}
+h1, h2, h3 {letter-spacing: -0.01em;}
+[data-testid="stCaptionContainer"] {color: #97a1b3;}
+</style>
+"""
+
+CARD_BG, CARD_BORDER = "#1b2433", "#2a3446"
+TEXT, TEXT_2, TEXT_3 = "#e2e7ef", "#a9b3c4", "#8a94a6"
+
+
+def home_hero_html(fdf: pd.DataFrame, nearest) -> str:
+    """Ana sayfa başlığı: tek cümlelik özet."""
+    start, end = fdf["tarih"].min(), fdf["tarih"].max()
+    span = (f"{start.day}–{end.day} {AYLAR[end.month - 1]} {end.year}" if start.month == end.month
+            else f"{tr_tarih(start)} – {tr_tarih(end)} {end.year}")
+    return (
+        "<div style='margin:6px 0 18px'>"
+        f"<div style='color:{TEXT_3};font-size:.95em;margin-bottom:6px'>☄️ Asteroit Takip · {span}</div>"
+        f"<h1 style='margin:0 0 8px;font-size:2.1rem;line-height:1.25;color:{TEXT}'>"
+        f"Bu dönemde <span style='color:#8ab4ff'>{len(fdf)} asteroit</span> Dünya'nın yanından geçiyor</h1>"
+        f"<div style='color:{TEXT_2};font-size:1.08em'>En yakını <b style='color:{TEXT}'>{nearest['isim']}</b>: "
+        f"{tr_sayi(nearest['mesafe_ay'], 1)} Ay mesafesi ({tr_sayi(nearest['mesafe_km'])} km), "
+        f"{tr_tarih(nearest['tarih'], True)}. Hiçbiri Dünya'ya çarpmayacak.</div></div>")
+
+
+def home_kpis_html(fdf: pd.DataFrame) -> str:
+    """Dört sade sayı kartı."""
+    k = int(fdf["tehlikeli"].sum())
+    big = fdf.loc[fdf["cap_ort_m"].idxmax()]
+    fast = fdf.loc[fdf["hiz_kms"].idxmax()]
+    items = [
+        ("Asteroit", f"{len(fdf)}", "seçili dönemde"),
+        ("Potansiyel tehlikeli", f"{k}", "NASA sınıflandırması"),
+        ("En büyük", f"~{tr_sayi(big['cap_ort_m'])} m", big["isim"]),
+        ("En hızlı", f"{tr_sayi(fast['hiz_kms'], 1)} km/s", fast["isim"]),
+    ]
+    cells = "".join(
+        f"<div style='background:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:12px;padding:14px 16px'>"
+        f"<div style='color:{TEXT_3};font-size:.88em'>{t}</div>"
+        f"<div style='color:{TEXT};font-size:1.6em;font-weight:600;margin:2px 0'>{v}</div>"
+        f"<div style='color:{TEXT_3};font-size:.85em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>{s}</div>"
+        "</div>" for t, v, s in items)
+    return ("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;"
+            f"margin-bottom:8px'>{cells}</div>")
+
+
+def highlight_html(label: str, name: str, value: str, sub: str, hazardous: bool) -> str:
+    """Öne çıkan asteroit kartının içeriği (çerçeveyi Streamlit konteyneri çizer)."""
+    tag = (" <span style='color:#ef6461;font-size:.8em;border:1px solid rgba(239,100,97,.45);border-radius:999px;"
+           "padding:1px 8px;margin-left:4px'>tehlikeli</span>") if hazardous else ""
+    return (f"<div style='color:{TEXT_3};font-size:.9em'>{label}</div>"
+            f"<div style='color:{TEXT};font-weight:600;font-size:1.1em;margin:4px 0 2px'>{name}{tag}</div>"
+            f"<div style='color:#8ab4ff;font-size:1.35em;font-weight:600'>{value}</div>"
+            f"<div style='color:{TEXT_2};font-size:.9em;margin-top:4px;min-height:2.8em'>{sub}</div>")
+
+
+def nav_card_html(icon: str, title: str, desc: str) -> str:
+    return (f"<div style='font-size:1.6em'>{icon}</div>"
+            f"<div style='color:{TEXT};font-weight:600;font-size:1.1em;margin:4px 0'>{title}</div>"
+            f"<div style='color:{TEXT_2};font-size:.92em;line-height:1.55;min-height:4.6em'>{desc}</div>")
