@@ -1251,10 +1251,20 @@ def history_timeline(hist: pd.DataFrame, name: str, current_date=None) -> go.Fig
 # Sakin, okunaklı düzen: içerik genişliği sınırlı (uzun satırlar göz yorar), satır aralığı rahat.
 APP_CSS = """
 <style>
-.block-container {padding-top: 1.6rem; max-width: 1280px;}
+.block-container {padding-top: 4.75rem; max-width: 1280px;}
 .stMarkdown p, .stMarkdown li {line-height: 1.65;}
 h1, h2, h3 {letter-spacing: -0.01em;}
 [data-testid="stCaptionContainer"] {color: #97a1b3;}
+/* Üst menü: büyük, kolay tıklanır sekmeler; açık sayfa vurgulu */
+[data-testid="stTopNavLinkContainer"] {margin-right: 6px;}
+[data-testid="stTopNavLink"] {height: 42px; padding: 0 16px; border-radius: 10px; gap: 8px;
+  border: 1px solid transparent; transition: background .15s;}
+[data-testid="stTopNavLink"] p {font-size: 1.08rem; font-weight: 500; color: #c5cdd9;}
+[data-testid="stTopNavLink"] [data-testid="stIconMaterial"] {font-size: 1.35rem; color: #8a94a6;}
+[data-testid="stTopNavLink"]:hover {background: #1b2433;}
+[data-testid="stTopNavLink"][aria-current="page"] {background: rgba(122,162,247,.14); border-color: rgba(122,162,247,.45);}
+[data-testid="stTopNavLink"][aria-current="page"] p {color: #e2e7ef; font-weight: 600;}
+[data-testid="stTopNavLink"][aria-current="page"] [data-testid="stIconMaterial"] {color: #8ab4ff;}
 </style>
 """
 
