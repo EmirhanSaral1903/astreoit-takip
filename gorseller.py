@@ -141,7 +141,6 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
                              textfont=dict(size=11, color="#e8ecf5"),
                              marker=dict(size=16, color="#3fa7ff", line=dict(width=2, color="#9fd3ff")),
                              hoverinfo="skip"))
-    n_static = len(fig.data)
 
     # --- Dinamik izler: [kama, tarama çizgisi, tüm asteroitler, geçilenler, parlayanlar] ---
     def wedge(a=None):
@@ -149,6 +148,7 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
             return go.Scatter(x=[0], y=[0], mode="lines", fill="toself", line=dict(width=0),
                               fillcolor=f"rgba({RADAR_SWEEP},0.16)", hoverinfo="skip")
         x, y = _xy([R] * 15, np.linspace(a - 28, a, 15))
+        x, y = np.round(x, 2), np.round(y, 2)
         return go.Scatter(x=[0, *x, 0], y=[0, *y, 0], mode="lines", fill="toself", line=dict(width=0),
                           fillcolor=f"rgba({RADAR_SWEEP},0.16)", hoverinfo="skip")
 
@@ -157,20 +157,28 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
         return go.Scatter(x=list(x), y=list(y), mode="lines", line=dict(color=f"rgb({RADAR_SWEEP})", width=2),
                           hoverinfo="skip")
 
-    def dots(sub, opacity, labels=None, scale=1.0, glow=False):
+    def dots(sub, opacity, labels=None, scale=1.0, glow=False, hover=True):
+        # Koordinatlar yuvarlanır ve karelerdeki soluk katmanda üzerine gelme metni taşınmaz:
+        # 72 karelik animasyonun tarayıcıya giden boyutu ~1,6 MB'tan birkaç yüz KB'a iner.
         return go.Scatter(
-            x=sub["x"], y=sub["y"], mode="markers+text",
+            x=sub["x"].round(2), y=sub["y"].round(2), mode="markers+text",
             text=labels if labels is not None else [""] * len(sub),
             textposition="top center", textfont=dict(size=11, color="#ffffff" if glow else "#cfd8e3"),
-            marker=dict(size=sub["boy"] * scale, color=sub["renk"], opacity=opacity,
+            marker=dict(size=(sub["boy"] * scale).round(1), color=sub["renk"], opacity=opacity,
                         line=dict(width=2 if glow else 1, color="#ffffff" if glow else "rgba(255,255,255,0.6)")),
-            hovertext=sub["hover"], hoverinfo="text",
+            hovertext=sub["hover"] if hover else None, hoverinfo="text" if hover else "skip",
         )
 
     empty = df.iloc[0:0]
     closest = set(df.nsmallest(3, "mesafe_ay").index)
     all_labels = [df.at[i, "isim"] if i in closest else "" for i in df.index]
-    initial = [wedge(), sweep(), dots(df, 0.9, all_labels), dots(empty, 0.6), dots(empty, 1, [], 1.6, True)]
+    # Üzerine gelme bilgisi tek bir sabit, görünmez katmanda: animasyon karelerinde tekrar etmez.
+    fig.add_trace(go.Scatter(x=df["x"].round(2), y=df["y"].round(2), mode="markers",
+                             marker=dict(size=(df["boy"] * 1.3).round(1), color="rgba(0,0,0,0)"),
+                             hovertext=df["hover"], hoverinfo="text"))
+    n_static = len(fig.data)
+    initial = [wedge(), sweep(), dots(df, 0.9, all_labels, hover=False), dots(empty, 0.6, hover=False),
+               dots(empty, 1, [], 1.6, True, hover=False)]
     for tr in initial:
         fig.add_trace(tr)
     dyn = list(range(n_static, n_static + len(initial)))
@@ -184,7 +192,8 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
         glow_lbl = [f"{r.isim} · {tr_sayi(r.mesafe_ay, 1)} LD" for r in glow.itertuples()]
         when = t0 + pd.Timedelta(seconds=a / 360 * span - 1)  # son kare "ertesi gün 00:00" olmasın
         frames.append(go.Frame(
-            data=[wedge(a), sweep(a), dots(df, 0.18), dots(passed, 0.6), dots(glow, 1, glow_lbl, 1.6, True)],
+            data=[wedge(a), sweep(a), dots(df, 0.18, hover=False), dots(passed, 0.6, hover=False),
+                  dots(glow, 1, glow_lbl, 1.6, True, hover=False)],
             traces=dyn, name=f"{tr_tarih(when, True)} {when:%H}:00"))
     fig.frames = frames
     names = [f.name for f in frames]
