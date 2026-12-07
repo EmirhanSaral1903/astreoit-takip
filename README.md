@@ -3,15 +3,17 @@
 NASA'nın **NeoWs** (Near Earth Object Web Service) verisiyle Dünya'ya yaklaşan asteroitleri izleyen,
 yörüngelerini 3 boyutlu gösteren ve çarpma senaryolarını simüle eden interaktif bir Streamlit paneli.
 
+### 🚀 [Canlı demo: asteroit-takip.streamlit.app](https://asteroit-takip.streamlit.app)
+
 ## Özellikler
 
 | Sekme | Ne yapar? |
 |---|---|
-| 📏 Çap Sıralaması | En büyük asteroitler, NASA'nın min–maks çap tahmin aralığıyla |
-| 🌍 Yaklaşma & Mesafe | Tarih–mesafe balon grafiği, hız–mesafe ilişkisi, animasyonlu zaman çizelgesi |
-| 🎯 Radar | Dünya merkezli, logaritmik mesafeli radar ekranı (gün gün oynatılabilir) |
-| 🪐 3D Güneş Sistemi | Kepler denklemiyle gerçek yörüngeler ve bugünkü konumlar |
-| 💥 Çarpma Simülatörü | Enerji, krater çapı ve hasar halkaları harita üzerinde (Collins vd. 2005) |
+| 📏 Çap Sıralaması | Ölçekli boyut galerisi (Galata Kulesi, Eyfel, Burj Khalifa ile) ve en büyük asteroitlerin kartları |
+| 🌍 Yaklaşma & Mesafe | Logaritmik mesafe cetveli (Ay, 10 LD), gün gün yaklaşma takvimi, ek grafikler |
+| 🎯 Radar | Dünya merkezli zaman kadranı: asteroitlerin gün gün yaklaşıp uzaklaştığı animasyonlu radar |
+| 🪐 3D Güneş Sistemi | Yakın geçiş zaman makinesi: JPL yörüngeleriyle geçişin 3D canlandırması ve Dünya merkezli geçiş yolu |
+| 💥 Çarpma Simülatörü | Collins vd. (2005) fiziğiyle atmosfere giriş, krater, deprem, şok dalgası ve tsunami; 81 il + dünya şehirlerinde animasyonlu harita ve "Ben buradayım" zaman çizelgesi |
 | ⚠️ Risk Analizi | Parçalarına ayrılmış eğitsel dikkat puanı, NASA'nın PHA ölçütleriyle tehlike haritası ve NASA/JPL Sentry'den gerçek çarpma olasılıkları (Torino/Palermo) |
 | 📊 İstatistikler | Dönem özeti ve rekorlar, boyut sınıfları ve hız dağılımı, NASA/JPL verisiyle son 12 ayda Ay'dan yakın geçenler |
 | 📋 Veri Tablosu | Arama ve hızlı filtreli tablo, Türkçe Excel uyumlu CSV, asteroit kimlik kartı (yörünge bilgisiyle) ve 1900–2200 yaklaşma geçmişi (anahtarsız) |
