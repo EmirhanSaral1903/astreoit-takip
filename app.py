@@ -48,6 +48,46 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+# ---------------------------------------------------------------------------
+# GÜNCEL YARDIMCI DOSYALAR
+# Streamlit sunucusu (özellikle Streamlit Cloud) GitHub'dan yeni kod çektiğinde
+# app.py'yi yeniden okur ama içe aktarılan yardımcı dosyaları bellekteki eski
+# hâlleriyle kullanmaya devam edebilir (ImportError, eski görünüm). Bu yüzden
+# her çalıştırmada dosya tarihlerine bakılır; biri değiştiyse hepsi yeniden
+# yüklenir. Değişiklik yoksa yalnızca birkaç dosya tarihi okunur.
+# ---------------------------------------------------------------------------
+_LOCAL_MODULES = ("sehirler", "hesaplamalar", "nasa_api", "gorseller")
+
+
+def _drop_stale_local_modules() -> None:
+    here = Path(__file__).resolve().parent
+    for name in _LOCAL_MODULES:
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
+        try:
+            changed = (here / f"{name}.py").stat().st_mtime_ns != getattr(mod, "_loaded_mtime_ns", None)
+        except OSError:
+            changed = True
+        if changed:  # Birbirlerini içe aktarabildikleri için hepsi birlikte tazelenir.
+            for other in _LOCAL_MODULES:
+                sys.modules.pop(other, None)
+            return
+
+
+def _stamp_local_modules() -> None:
+    here = Path(__file__).resolve().parent
+    for name in _LOCAL_MODULES:
+        mod = sys.modules.get(name)
+        if mod is not None and not hasattr(mod, "_loaded_mtime_ns"):
+            try:
+                mod._loaded_mtime_ns = (here / f"{name}.py").stat().st_mtime_ns
+            except OSError:
+                pass
+
+
+_drop_stale_local_modules()
+
 import gorseller as gr
 import hesaplamalar as hs
 from sehirler import SEHIRLER
@@ -66,6 +106,8 @@ from nasa_api import (
     size_comparison,
     to_excel_csv,
 )
+
+_stamp_local_modules()
 
 # ---------------------------------------------------------------------------
 # SAYFA AYARLARI
