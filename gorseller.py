@@ -162,6 +162,11 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
     def dots(sub, opacity, labels=None, scale=1.0, glow=False, hover=True):
         # Koordinatlar yuvarlanır ve karelerdeki soluk katmanda üzerine gelme metni taşınmaz:
         # 72 karelik animasyonun tarayıcıya giden boyutu ~1,6 MB'tan birkaç yüz KB'a iner.
+        if sub.empty:
+            # Boş iz yerine tek görünmez nokta: yeniden çizimsiz animasyonda Plotly, boşalan izin
+            # eski yazı ve noktalarını ekranda bırakıyordu ("Tümünü göster"de üst üste binen etiket).
+            return go.Scatter(x=[0], y=[0], mode="markers+text", text=[""], hoverinfo="skip",
+                              marker=dict(size=1, opacity=0))
         return go.Scatter(
             x=sub["x"].round(2), y=sub["y"].round(2), mode="markers+text",
             text=labels if labels is not None else [""] * len(sub),
@@ -203,6 +208,8 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
     play = dict(frame=dict(duration=140, redraw=False), fromcurrent=True, transition=dict(duration=0),
                 mode="immediate")
     jump = dict(frame=dict(duration=0, redraw=False), transition=dict(duration=0), mode="immediate")
+    # "Tümü" tam yeniden çizilir: yeniden çizimsiz geçişte Plotly yeni etiket eklemiyor, eskisini silmiyordu.
+    reset = dict(frame=dict(duration=0, redraw=True), transition=dict(duration=0), mode="immediate")
     lim = R * 1.2
     fig.update_layout(
         xaxis=dict(visible=False, range=[-lim, lim]),
@@ -214,14 +221,14 @@ def radar_figure(df: pd.DataFrame, n_frames: int = 72) -> go.Figure:
             buttons=[
                 dict(label="▶ Oynat", method="animate", args=[names[1:], play]),
                 dict(label="⏸ Durdur", method="animate", args=[[None], jump]),
-                dict(label="↺ Tümünü göster", method="animate", args=[["Tümü"], jump]),
+                dict(label="↺ Tümünü göster", method="animate", args=[["Tümü"], reset]),
             ],
         )],
         sliders=[dict(
             active=0, y=0, len=1, pad=dict(t=10), ticklen=0, font=dict(color="rgba(0,0,0,0)", size=1),
             currentvalue=dict(prefix="Zaman: ", font=dict(color=RADAR_TEXT, size=13)),
             bgcolor=RADAR_RING, activebgcolor="#2ecc71", bordercolor=RADAR_RING,
-            steps=[dict(label=nm, method="animate", args=[[nm], jump]) for nm in names],
+            steps=[dict(label=nm, method="animate", args=[[nm], reset if nm == "Tümü" else jump]) for nm in names],
         )],
     )
     fig = _dark(fig, 760)

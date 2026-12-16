@@ -152,9 +152,14 @@ def get_apod(api_key: str) -> dict:
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
-def cached_figure(builder: str, *args, **kwargs):
-    """Ağır grafikleri (radar, galeri, 3D, Sentry) aynı girdiler için yeniden hesaplamaz."""
+def _cached_figure(builder: str, code_version: int, *args, **kwargs):
     return getattr(gr, builder)(*args, **kwargs)
+
+
+def cached_figure(builder: str, *args, **kwargs):
+    """Ağır grafikleri (radar, galeri, 3D, Sentry) aynı girdiler için yeniden hesaplamaz.
+    gorseller.py güncellenince (dosya tarihi değişir) önbellek kendiliğinden yenilenir; eski çizim gelmez."""
+    return _cached_figure(builder, getattr(gr, "_loaded_mtime_ns", 0), *args, **kwargs)
 
 
 def server_api_key() -> str | None:
